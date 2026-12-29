@@ -32,7 +32,14 @@ try{
  const titleColor=await page.locator('.desktop-titlebar').evaluate(el=>getComputedStyle(el).backgroundColor);await page.evaluate(()=>{window.dispatchEvent(new Event('blur'));});assert.equal(await page.locator('.desktop-titlebar').evaluate(el=>getComputedStyle(el).backgroundColor),titleColor);assert.ok(await page.evaluate(()=>window.__chromeThemes.includes('dark')));
  await page.screenshot({path:'work/windows-polish-screens/dark.png'});await rail.screenshot({path:'work/windows-polish-screens/folders.png'});await page.locator('.composer').screenshot({path:'work/windows-polish-screens/composer.png'});
  await input.fill('Первая строка');await input.press('Shift+Enter');await input.pressSequentially('Вторая строка');await input.press('Shift+Enter');await input.pressSequentially('Третья строка');await page.waitForFunction(()=>document.querySelector('.composer')?.getBoundingClientRect().height>48).catch(async error=>{console.log(await input.evaluate(el=>({text:el.textContent,html:el.innerHTML,height:el.clientHeight,scroll:el.scrollHeight,style:getComputedStyle(el).cssText,whiteSpace:getComputedStyle(el).whiteSpace})));throw error;});await page.getByRole('button',{name:'Отправить сообщение',exact:true}).click();await input.filter({hasText:''}).waitFor();await page.waitForFunction(()=>document.querySelector('.emoji-editor')?.textContent==='');assert.ok((await request(`/chats/${chats[0].id}/messages`)).some(m=>m.text==='Первая строка\nВторая строка\nТретья строка'));
- await page.getByRole('button',{name:'Эмодзи',exact:true}).click();assert.equal(Math.round((await page.locator('.emoji-panel').boundingBox()).y),28);await page.getByRole('button',{name:'Закрыть эмодзи',exact:true}).click();
+ await page.getByRole('button',{name:'Эмодзи',exact:true}).click();
+ const floating=await page.locator('.emoji-panel:not(.emoji-docked)').boundingBox();
+ assert.ok(floating.y>=28&&floating.y+floating.height<=composer.y&&floating.x+floating.width<=1120);
+ await page.setViewportSize({width:1436,height:780});
+ await page.locator('.emoji-panel.emoji-docked').waitFor();
+ assert.equal(Math.round((await page.locator('.emoji-panel').boundingBox()).y),28);
+ await page.getByRole('button',{name:'Закрыть эмодзи',exact:true}).click();
+ await page.setViewportSize({width:1120,height:780});
  await page.getByRole('button',{name:'Информация о чате',exact:true}).click();assert.equal(Math.round((await page.locator('.info-panel').boundingBox()).y),28);await page.getByRole('button',{name:'Закрыть информацию',exact:true}).click();
  await page.getByLabel('Настройки и действия',{exact:true}).click();assert.equal(Math.round((await page.locator('.main-menu .app-menu-content').boundingBox()).y),28);await page.mouse.click(1100,200);
  await page.getByLabel('Настройки и действия',{exact:true}).click();await page.getByRole('button',{name:'Настройки',exact:true}).click();await page.getByRole('dialog',{name:'Настройки',exact:true}).waitFor();assert.equal(Math.round((await page.locator('.modal-backdrop').last().boundingBox()).y),28);await page.keyboard.press('Escape');await page.getByRole('dialog',{name:'Настройки',exact:true}).waitFor({state:'hidden'});

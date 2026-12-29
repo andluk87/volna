@@ -1,0 +1,108 @@
+/* Only the Windows renderer adds this attribute. The portal lives under body. */
+.message-popup[data-windows-menu] {
+ --menu-shadow:0 0 0 1px var(--border),0 4px 12px #0002,0 12px 30px #04142429;
+ gap:7px;
+ outline:none;
+ user-select:none;
+}
+.message-popup[data-windows-menu] > :is(.message-quick-reactions,.message-menu,.reaction-emoji-panel) {
+ background:var(--panel);
+ box-shadow:var(--menu-shadow);
+}
+.message-popup[data-windows-menu] > .message-quick-reactions {
+ display:grid;
+ grid-auto-flow:column;
+ grid-auto-columns:minmax(0,1fr);
+ gap:1px;
+ padding:5px 6px;
+ border-radius:24px;
+}
+.message-popup[data-windows-menu] .message-quick-reactions > button {
+ justify-self:center;
+ width:100%;
+ max-width:36px;
+ height:auto;
+ aspect-ratio:1;
+ font-size:24px;
+}
+.message-popup[data-windows-menu] .message-quick-reactions > button[aria-pressed=true] {
+ background:var(--desktop-active);
+ box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--desktop-blue) 42%,transparent);
+}
+.message-popup[data-windows-menu] .message-quick-reactions > .reaction-expand {
+ max-width:29px;
+ border-radius:50%;
+ color:var(--muted);
+ background:var(--input);
+}
+.message-popup[data-windows-menu] .message-quick-reactions > .reaction-expand[aria-expanded=true] svg {
+ transform:rotate(180deg);
+}
+.message-popup[data-windows-menu] .message-quick-reactions > button:hover {
+ background:var(--desktop-active);
+ color:var(--desktop-blue);
+}
+.message-popup[data-windows-menu].message-popup-expanded > .message-quick-reactions {
+ grid-auto-flow:row;
+ grid-template-columns:repeat(7,minmax(0,1fr));
+ max-height:min(42dvh,198px);
+ border-radius:14px;
+ overflow:auto;
+ overscroll-behavior:contain;
+}
+.message-popup[data-windows-menu] > .message-menu {
+ padding:5px;
+ border-radius:12px;
+ scrollbar-width:thin;
+}
+.message-popup[data-windows-menu] > .message-menu > button {
+ min-height:34px;
+ padding:6px 11px;
+ border-radius:7px;
+ gap:12px;
+ font-size:14px;
+ line-height:20px;
+}
+.message-popup[data-windows-menu] > .message-menu > button svg {
+ width:19px;
+ height:19px;
+ color:var(--muted);
+}
+.message-popup[data-windows-menu] > .message-menu > button:is(:hover,:focus-visible) {
+ background:var(--hover);
+}
+.message-popup[data-windows-menu] > .message-menu > button:is(:hover,:focus-visible) svg {color:var(--desktop-blue)}
+.message-popup[data-windows-menu] > .message-menu > [role=separator] {
+ margin:4px 10px;
+ height:1px;
+ flex:none;
+ background:var(--border);
+}
+.message-popup[data-windows-menu] .message-menu kbd {
+ margin-inline-start:auto;
+ font:inherit;
+ font-size:12px;
+ color:var(--muted);
+}
+.message-popup[data-windows-menu] > .message-menu > :is(.danger,[role=alert]),
+.message-popup[data-windows-menu] > .message-menu > .danger:is(:hover,:focus-visible) svg,
+.message-popup[data-windows-menu] > .message-menu > .danger svg {
+ color:#ff858b;
+}
+[data-theme=light] .message-popup[data-windows-menu] > .message-menu > :is(.danger,[role=alert]),
+[data-theme=light] .message-popup[data-windows-menu] > .message-menu > .danger svg {
+ color:#c22d40;
+}
+.message-popup[data-windows-menu] > .message-menu > .danger:is(:hover,:focus-visible) {
+ background:color-mix(in srgb,currentColor 10%,var(--panel));
+}
+.message-popup[data-windows-menu] .message-menu [role=alert] {padding:4px 12px;font-size:13px}
+.message-popup[data-windows-menu].message-popup-expanded > .reaction-emoji-panel {
+ border:0;
+ border-radius:14px;
+}
+.message-popup[data-windows-menu] > .notice {position:static;background:var(--panel);color:var(--muted);padding:12px}
+@media (prefers-reduced-motion:no-preference) {
+ .message-popup[data-windows-menu] .message-quick-reactions button span {transition:transform .12s}
+ .message-popup[data-windows-menu] .message-quick-reactions button:is(:hover,:focus-visible) span {transform:translateY(-2px) scale(1.12)}
+}

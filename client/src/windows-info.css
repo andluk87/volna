@@ -1,0 +1,206 @@
+/* The host layout owns docking, panel width and the Windows caption offset. */
+[data-desktop=true] .win-info-backdrop {
+ position:fixed;
+ inset:var(--window-titlebar-height,0px) 0 0;
+ background:#08142748;
+ z-index:99;
+}
+[data-desktop=true] .app .info-panel {
+ container-type:inline-size;
+ color:var(--text);
+ background:var(--panel);
+ --info-inset:18px;
+}
+[data-desktop=true] .app .info-panel>header {
+ justify-content:space-between;
+ padding:0 10px 0 var(--info-inset);
+}
+[data-desktop=true] .info-panel .info-scroll {
+ position:relative;
+ overflow-x:hidden;
+ scroll-padding-top:46px;
+ scrollbar-width:thin;
+}
+[data-desktop=true] .info-panel .info-person {
+ display:flex;
+ gap:15px;
+ align-items:center;
+ padding:20px var(--info-inset) 16px;
+ text-align:left;
+}
+[data-desktop=true] .info-panel .info-person .avatar {
+ display:grid;
+ width:72px;
+ height:72px;
+ margin:0;
+ place-items:center;
+ font-size:25px;
+ flex:none;
+}
+[data-desktop=true] .info-panel .info-person .avatar svg {width:34px;height:34px}
+[data-desktop=true] .info-panel .info-person h2 {font-size:18px;font-weight:600;line-height:1.28;overflow-wrap:anywhere}
+[data-desktop=true] .info-panel .info-person p {font-size:13px;margin:5px 0 0;line-height:1.3}
+[data-desktop=true] .info-panel .info-person .win-info-online {color:var(--desktop-blue)}
+.win-info-avatar {flex:none;border-radius:50%;padding:0}
+.win-info-avatar:hover {filter:brightness(.93)}
+.win-info-actions {
+ display:flex;
+ margin:0 12px 12px;
+ background:var(--input);
+ border-radius:12px;
+ overflow:hidden;
+}
+.win-info-actions button {
+ display:flex;
+ flex:1;
+ flex-direction:column;
+ gap:5px;
+ align-items:center;
+ justify-content:center;
+ min-width:0;
+ min-height:58px;
+ padding:6px 2px;
+ color:var(--desktop-blue);
+ font-size:12px;
+ font-weight:500;
+}
+.win-info-actions svg {width:21px;height:21px}
+.win-info-actions button:hover,.win-info-copy:hover {background:var(--desktop-active)}
+[data-desktop=true] .info-panel .info-facts {padding:2px var(--info-inset) 6px}
+[data-desktop=true] .info-panel .info-facts>div {padding:7px 0}
+[data-desktop=true] .info-panel .info-facts :is(p,span,a) {font-size:14px;line-height:19px}
+[data-desktop=true] .info-panel .info-facts small {font-size:12px;margin-top:3px}
+[data-desktop=true] .info-panel .info-facts .win-info-field {
+ display:flex;
+ gap:8px;
+ align-items:center;
+ justify-content:space-between;
+ user-select:text;
+}
+.win-info-field a {color:var(--desktop-blue);text-decoration:none}
+.win-info-field a:hover {text-decoration:underline}
+.win-info-description {user-select:text}
+.win-info-copy {
+ position:relative;
+ display:grid;
+ width:34px;
+ height:34px;
+ flex:none;
+ place-items:center;
+ border-radius:50%;
+ color:var(--muted);
+}
+.win-info-copy svg {width:18px;height:18px}
+.win-info-copy [role=status] {
+ position:absolute;
+ right:100%;
+ padding:5px 10px;
+ background:var(--text);
+ color:var(--panel);
+ border-radius:8px;
+ pointer-events:none;
+ white-space:nowrap;
+ z-index:2;
+}
+[data-desktop=true] .info-panel .info-notifications {cursor:pointer;min-height:44px;padding:8px 0}
+[data-desktop=true] .info-panel .info-notifications input {margin:0}
+[data-desktop=true] .info-panel .info-facts .win-info-notification-error {
+ font-size:13px;
+ color:var(--danger,var(--text));
+ padding:4px 0 8px;
+}
+[data-desktop=true] .info-panel .info-notifications input:checked {background:var(--desktop-blue)}
+[data-desktop=true] .info-panel .info-notifications input:focus-visible {outline:2px solid var(--desktop-blue);outline-offset:3px}
+[data-desktop=true] .info-panel .info-members {padding:0}
+[data-desktop=true] .info-panel .info-members :is(summary,button) {padding:12px var(--info-inset);overflow-wrap:anywhere}
+[data-desktop=true] .info-panel .info-members :is(summary,button):hover {background:var(--hover)}
+[data-desktop=true] .info-panel .info-members small {font-size:12px}
+[data-desktop=true] .info-panel .info-tabs {
+ border-top:6px solid var(--bg);
+ border-bottom:1px solid var(--border);
+}
+[data-desktop=true] .app .info-panel .info-tabs button {
+ min-height:39px;
+ min-width:0;
+ padding:3px 4px 0;
+ font-size:13px;
+ font-weight:500;
+}
+[data-desktop=true] .info-panel .info-tabs button:hover {background:var(--hover)}
+[data-desktop=true] .info-panel .info-tabs button[aria-selected=true] {color:var(--desktop-blue);border-bottom-color:currentColor}
+[data-desktop=true] .app .info-panel .gallery-filters button {min-height:29px;font-size:12px;padding:5px 9px;border-radius:16px}
+[data-desktop=true] .info-panel .info-media-grid .info-item {position:relative}
+[data-desktop=true] .info-panel .info-media-grid .info-jump {
+ display:grid;
+ position:absolute;
+ right:3px;
+ bottom:3px;
+ width:26px;
+ height:26px;
+ font-size:0;
+ border-radius:50%;
+ color:white;
+ background:#101a2bcc;
+ justify-content:center;
+ opacity:0;
+ pointer-events:none;
+}
+[data-desktop=true] .info-panel .info-media-grid .info-jump svg {width:16px;height:16px;grid-area:1/1}
+[data-desktop=true] .info-panel .info-media-grid .info-item:is(:hover,:focus-within) .info-jump {opacity:1;pointer-events:auto}
+[data-desktop=true] .info-panel .info-media-grid .video-placeholder span {display:none}
+[data-desktop=true] .info-panel .info-content:not(.info-media-grid) {padding:0 var(--info-inset)}
+[data-desktop=true] .info-panel .info-content:not(.info-media-grid) .info-item {
+ margin:0;
+ padding:12px 0 6px;
+ border-bottom:1px solid var(--border);
+ font-size:14px;
+ line-height:1.4;
+ overflow-wrap:anywhere;
+}
+[data-desktop=true] .info-panel .info-content:not(.info-media-grid) .info-jump {
+ font-size:12px;
+ min-height:28px;
+ padding:4px 0;
+}
+[data-desktop=true] .info-panel .info-content:not(.info-media-grid) .info-jump svg {width:17px;height:17px}
+[data-desktop=true] .info-panel .info-jump:hover {color:var(--desktop-blue)}
+[data-desktop=true] .info-panel .info-links :is(a,.message-text) {user-select:text;overflow-wrap:anywhere}
+[data-desktop=true] .info-panel .info-links a {color:var(--desktop-blue)}
+[data-desktop=true] .info-panel .info-links pre {overflow:auto}
+[data-desktop=true] .info-panel .history-note {
+ display:grid;
+ gap:12px;
+ justify-items:center;
+ background:none;
+ color:var(--muted);
+ padding:12px 10px;
+ margin:8px auto;
+ font-size:14px;
+}
+[data-desktop=true] .info-panel .history-note svg {width:34px;height:34px;opacity:.72}
+[data-desktop=true] .info-panel .load-more,
+[data-desktop=true] .info-panel .error button,
+[data-desktop=true] .windows-profile-photo button:not(.icon-button) {
+ color:var(--desktop-blue);
+ font-size:14px;
+ padding:10px 14px;
+ border-radius:8px;
+}
+[data-desktop=true] .info-panel .load-more {margin:8px auto 16px}
+[data-desktop=true] .info-panel .load-more:hover {background:var(--hover)}
+[data-desktop=true] .info-panel .error {overflow-wrap:anywhere;font-size:14px}
+[data-desktop=true] .windows-profile-photo {width:min(580px,95vw);padding-bottom:12px}
+[data-desktop=true] .windows-profile-photo :is(h2,p) {overflow-wrap:anywhere}
+[data-desktop=true] .windows-profile-photo img {display:block;width:100%;max-height:70vh;object-fit:contain}
+@container (max-width:290px) {
+ .win-info-actions {margin-inline:6px}
+ [data-desktop=true] .info-panel .info-person .avatar {width:58px;height:58px;font-size:21px}
+ [data-desktop=true] .app .info-panel .gallery-filters button {padding-inline:6px}
+}
+@media (max-height:600px) {
+ [data-desktop=true] .info-panel .info-person {padding-block:10px}
+ [data-desktop=true] .info-panel .info-person .avatar {width:52px;height:52px;font-size:20px}
+ .win-info-actions {margin-bottom:4px}
+ .win-info-actions button {min-height:48px;gap:3px}
+ [data-desktop=true] .info-panel .info-facts>div {padding-block:4px}
+}

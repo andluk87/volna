@@ -13,7 +13,7 @@ test('private diagnostic bot issues live links only to admin, retries once, revo
  const admin=(await req('/register','',{username:'debug-admin'})).data,other=(await req('/register','',{username:'debug-other'})).data;
  app.db.prepare('UPDATE users SET phone=? WHERE id=?').run('+79681411241',admin.user.id);
  assert.ok(!(await req('/chats',other.token)).data.some(c=>c.name==='Волна — диагностика'));
- const chats=(await req('/chats',admin.token)).data,chat=chats.find(c=>c.name==='Волна — диагностика');assert.ok(chat);assert.equal(chats.filter(c=>c.name==='Волна — диагностика').length,1);
+ const chats=(await req('/chats',admin.token)).data,chat=chats.find(c=>c.name==='Волна — диагностика');assert.ok(chat);assert.equal(chat.is_bot,1);assert.equal(chats.filter(c=>c.name==='Волна — диагностика').length,1);
  assert.equal((await req('/chats',admin.token)).data.filter(c=>c.name==='Волна — диагностика').length,1);
  const menu=(await req(`/chats/${chat.id}/bot-commands`,admin.token)).data.commands;assert.deepEqual(menu.map(x=>x.command),['/calllog','/revoke','/help']);assert.ok(menu.every(x=>x.description));
  assert.equal((await req(`/chats/${chat.id}/bot-commands`,other.token)).status,404);

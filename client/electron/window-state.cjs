@@ -94,6 +94,13 @@ function interceptDeferredUpdate(event,updates,show){
  if(!updates.install()||updates.snapshot().status==='error')show();
  return true;
 }
-function desktopShortcut(input){if(input.type!=='keyDown'||input.isAutoRepeat||input.meta)return null;const key=String(input.key).toLowerCase();if(input.control&&!input.alt){if(key==='k')return 'search';if(key==='f')return 'chat-search';if(key===',')return 'settings';if(key==='w')return 'close';}if(input.alt&&!input.control){if(key==='arrowup')return 'previous-chat';if(key==='arrowdown')return 'next-chat';}return null;}
+function desktopShortcut(input){if(input.type!=='keyDown'||input.isAutoRepeat||input.meta)return null;const key=String(input.key).toLowerCase();
+ if(input.control&&!input.alt){
+  if(key==='k'||input.code==='KeyK')return 'search';
+  if(key==='f'||input.code==='KeyF')return 'chat-search';
+  if(key===','||input.code==='Comma')return 'settings';
+  if(key==='w'||input.code==='KeyW')return 'close';
+ }
+ if(input.alt&&!input.control){if(key==='arrowup')return 'previous-chat';if(key==='arrowdown')return 'next-chat';}return null;}
 module.exports={restoredBounds,windowGeometry,screenPickerGeometry,fitWindow,watchDisplays,readWindowState,
  trackWindowState,showWindowWhenReady,trackWindowLifetime,interceptDeferredUpdate,desktopShortcut};

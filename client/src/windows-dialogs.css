@@ -1,0 +1,150 @@
+/* The desktop list has a fixed row height shared with the virtual scroller in Sidebar. */
+:root[data-desktop=true] .app>.sidebar{
+ --dialog-current:#2b5278;--dialog-counter:#3f98d4;--dialog-muted-counter:#53667b;
+ --dialog-hover:#202f41;--dialog-link:#6db9ed;--dialog-write:#3b92ce;
+ --dialog-online:#4dcc6c;--dialog-receipt:#65cfa0;--dialog-draft:#ff8383
+}
+:root[data-desktop=true][data-theme=light] .app>.sidebar{
+ --dialog-current:#419fd9;--dialog-counter:#419fd9;--dialog-muted-counter:#a4b0ba;
+ --dialog-hover:#f1f3f5;--dialog-link:#2689c6;--dialog-write:#419fd9;
+ --dialog-online:#39bd60;--dialog-receipt:#3aaa64;--dialog-draft:#d95151
+}
+:root[data-desktop=true] .app>.sidebar .sidebar-head>.search{
+ height:34px;gap:8px;padding:0 10px;border-radius:17px
+}
+:root[data-desktop=true] .app>.sidebar .sidebar-head>.search:focus-within{
+ color:var(--dialog-link);border-color:var(--dialog-counter);box-shadow:none
+}
+:root[data-desktop=true] .sidebar .search>button{
+ display:grid;place-items:center;flex:0 0 24px;height:24px;padding:0;border-radius:50%;color:var(--muted)
+}
+:root[data-desktop=true] .sidebar .search>button:hover{background:var(--input);color:var(--text)}
+:root[data-desktop=true] .sidebar .search>button svg{width:18px;height:18px}
+
+:root[data-desktop=true] .sidebar .chat-list .chat-row{
+ position:relative;height:62px;padding:8px 12px;gap:11px;width:100%;border-radius:0;text-align:left;
+ background:var(--panel);color:var(--text);transition:none
+}
+:root[data-desktop=true] .sidebar .chat-list .chat-row .chat-copy strong{
+ display:block;min-width:0;line-height:21px;font-size:14px;font-weight:600;letter-spacing:0;color:var(--text)
+}
+:root[data-desktop=true] .sidebar .chat-list .chat-copy>div:first-child{gap:4px;justify-content:flex-start}
+:root[data-desktop=true] .sidebar .chat-list .chat-copy time{
+ display:flex;align-items:center;margin-left:auto;gap:4px;font-size:12px;line-height:18px;white-space:nowrap
+}
+:root[data-desktop=true] .sidebar .chat-list .chat-row .chat-copy p{
+ margin:1px 0 0;font-size:14px;line-height:20px;max-height:20px
+}
+:root[data-desktop=true] .sidebar .chat-list .chat-row .chat-copy strong svg{width:15px;height:15px;vertical-align:-2px;margin-right:4px}
+:root[data-desktop=true] .sidebar .dialog-muted{display:flex;color:var(--muted)}
+:root[data-desktop=true] .sidebar .dialog-muted svg{width:14px;height:14px}
+:root[data-desktop=true] .sidebar .dialog-receipt{display:inline-flex;color:var(--dialog-link)}
+:root[data-desktop=true] .sidebar .dialog-receipt.read{color:var(--dialog-receipt)}
+:root[data-desktop=true] .sidebar .dialog-receipt svg{width:16px;height:16px;stroke-width:2}
+:root[data-desktop=true] .sidebar .dialog-receipt svg+svg{margin-left:-11px}
+:root[data-desktop=true] .sidebar .dialog-online{
+ position:absolute;left:46px;bottom:8px;width:13px;height:13px;background:var(--dialog-online);
+ border:2px solid var(--panel);border-radius:50%
+}
+:root[data-desktop=true] .sidebar .chat-list .draft-label{font-weight:500;color:var(--dialog-draft)}
+:root[data-desktop=true] .sidebar .chat-list .chat-row .chat-indicators{gap:4px}
+:root[data-desktop=true] .sidebar .chat-indicators>.chat-folder-tag~.chat-folder-tag{display:none}
+:root[data-desktop=true] .sidebar .chat-list .chat-row .badge{
+ flex:none;display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 6px;border-radius:11px;
+ font-size:12px;font-weight:600;line-height:20px;color:white;background:var(--dialog-counter)
+}
+:root[data-desktop=true] .sidebar .chat-list .muted .chat-row .badge{background:var(--dialog-muted-counter)}
+:root[data-desktop=true] .sidebar .chat-list .chat-row .badge.unread-dot{font-size:0;min-width:12px;width:12px;height:12px;padding:0}
+:root[data-desktop=true] .sidebar .chat-list .chat-row-wrap:hover .chat-row,
+:root[data-desktop=true] .sidebar .chat-list>.chat-row:hover,
+:root[data-desktop=true] .sidebar .chat-list .chat-row[data-cursor=true]{background:var(--dialog-hover)}
+:root[data-desktop=true] .sidebar .chat-row-wrap:hover .dialog-online{border-color:var(--dialog-hover)}
+:root[data-desktop=true] .app>.sidebar .chat-list .chat-row-wrap.active .chat-row{
+ background:var(--dialog-current);color:white;box-shadow:none
+}
+:root[data-desktop=true] .app>.sidebar .chat-list .chat-row-wrap.active .chat-row :is(strong,p,time,.chat-indicators,.dialog-receipt,.dialog-muted,.draft-label,.chat-call-preview){color:white;opacity:1}
+:root[data-desktop=true] .sidebar .chat-row-wrap.active .chat-actions>summary{color:white}
+:root[data-desktop=true] .sidebar .chat-list .chat-row-wrap.active .chat-row .badge{background:white;color:var(--dialog-current)}
+:root[data-desktop=true] .sidebar .chat-list .chat-row-wrap.active .dialog-online{border-color:var(--dialog-current)}
+:root[data-desktop=true] .sidebar .chat-row-wrap.active .chat-actions>summary:hover{background:#ffffff26}
+:root[data-desktop=true] .app>.sidebar .chat-list .chat-row-wrap.active .chat-row:focus-visible,
+:root[data-desktop=true] .app>.sidebar .chat-list .chat-row-wrap.active .chat-row[data-cursor=true]{outline:2px solid white;outline-offset:-3px}
+:root[data-desktop=true] .sidebar .chat-list [data-cursor=true]{box-shadow:inset 3px 0 var(--dialog-counter)}
+:root[data-desktop=true] .sidebar .chat-list .chat-row-wrap.active .chat-folder-tag{background:#ffffff2e;color:white}
+
+/* A zero-height anchor follows the list even when the update footer is visible. */
+:root[data-desktop=true] .sidebar:not(.search-sidebar)>.chat-list{padding-bottom:76px;scroll-padding-bottom:76px}
+:root[data-desktop=true] .sidebar>.dialog-write-anchor{
+ position:relative;flex:0 0 0;height:0;pointer-events:none;grid-column:2;grid-row:3;align-self:flex-end;width:100%
+}
+:root[data-desktop=true] .sidebar .desktop-write{
+ display:grid;place-items:center;padding:0;position:absolute;bottom:16px;right:17px;pointer-events:auto;
+ border:none;border-radius:50%;width:48px;height:48px;background:var(--dialog-write);color:white;
+ box-shadow:0 2px 6px #0003,0 1px 2px #0001;transition:background .12s,box-shadow .12s
+}
+:root[data-desktop=true] .sidebar .desktop-write:hover{background:#3187c1;box-shadow:0 3px 9px #0004}
+:root[data-desktop=true] .sidebar .desktop-write:focus-visible{outline:2px solid white;outline-offset:-4px}
+:root[data-desktop=true] .sidebar .desktop-write svg{width:22px;height:22px}
+:root[data-desktop=true] .sidebar .desktop-write:active{background:#2675af}
+
+:root[data-desktop=true] .sidebar>.search-tabs{
+ display:flex;gap:0;min-height:39px;margin:0;padding:0 4px;background:var(--panel);border:0;
+ border-bottom:1px solid var(--border);border-radius:0;overflow:auto;scrollbar-width:none
+}
+:root[data-desktop=true] .sidebar>.search-tabs>button{
+ flex:1 0 auto;padding:8px 5px;min-height:38px;font-size:13px;font-weight:500;line-height:18px;border-radius:0
+}
+:root[data-desktop=true] .sidebar>.search-tabs>button.selected{background:transparent;color:var(--dialog-link);box-shadow:none}
+:root[data-desktop=true] .sidebar>.search-tabs>button.selected:after{background:var(--dialog-counter);bottom:0;left:6px;right:6px}
+:root[data-desktop=true] .sidebar>.search-tabs>button:hover{background:var(--dialog-hover)}
+:root[data-desktop=true] .sidebar .dialog-section{
+ display:flex;align-items:center;justify-content:space-between;min-height:30px;padding:0 13px;
+ background:var(--input);color:var(--muted);font-size:13px;font-weight:600
+}
+:root[data-desktop=true] .sidebar .dialog-section button{font-size:13px;color:var(--dialog-link);padding:6px 0}
+:root[data-desktop=true] .sidebar .dialog-section button:hover{text-decoration:underline}
+:root[data-desktop=true] .sidebar .dialog-search-empty{
+ display:grid;justify-items:center;gap:12px;margin:34px 14px;text-align:center;color:var(--muted);font-size:14px;line-height:1.55
+}
+:root[data-desktop=true] .sidebar .dialog-search-empty svg{width:34px;height:34px;opacity:.72}
+:root[data-desktop=true] .sidebar .chat-list mark{background:transparent;font-weight:600;color:var(--dialog-link)}
+:root[data-desktop=true] .sidebar .chat-row.active mark{color:white;text-decoration:underline}
+:root[data-desktop=true] .sidebar .chat-list .load-more{color:var(--dialog-link);display:block;width:100%;min-height:40px}
+
+:root[data-desktop=true] .sidebar>.desktop-folder-rail{background:var(--bg);scrollbar-width:none}
+:root[data-desktop=true] .sidebar>.desktop-folder-rail>button{
+ position:relative;flex:none;gap:3px;min-height:64px;font-size:11px;font-weight:500;color:var(--muted)
+}
+:root[data-desktop=true] .sidebar>.desktop-folder-rail>button:hover{background:var(--dialog-hover)}
+:root[data-desktop=true] .sidebar>.desktop-folder-rail>button.selected{
+ background:var(--panel);box-shadow:inset 3px 0 var(--dialog-counter);color:var(--dialog-link)
+}
+:root[data-desktop=true] .sidebar .folder-rail-icon{display:grid;place-items:center;position:relative}
+:root[data-desktop=true] .sidebar .folder-rail-icon .folder-unread:not(:empty){
+ left:auto;right:-12px;top:-2px;box-shadow:0 0 0 2px var(--bg);background:var(--dialog-counter);color:white;font-weight:600
+}
+:root[data-desktop=true] .sidebar .desktop-folder-rail>.selected .folder-unread:not(:empty){box-shadow:0 0 0 2px var(--panel)}
+:root[data-desktop=true] .sidebar .folder-context-menu>button:hover{background:var(--hover);border-radius:5px}
+@media(max-width:760px){
+ :root[data-desktop=true] .sidebar>.desktop-folder-rail{gap:0;overflow-x:auto;background:var(--panel);border-bottom:1px solid var(--border)}
+ :root[data-desktop=true] .sidebar>.desktop-folder-rail>button{padding:7px 12px;min-height:43px;gap:7px;font-size:13px}
+ :root[data-desktop=true] .sidebar>.desktop-folder-rail>button.selected{box-shadow:inset 0 -3px var(--dialog-counter)}
+ :root[data-desktop=true] .sidebar>.desktop-folder-rail>button>span:last-child{max-width:118px}
+ :root[data-desktop=true] .sidebar .desktop-folder-rail .folder-rail-icon{width:auto;height:auto;display:flex;gap:3px;font-size:17px}
+ :root[data-desktop=true] .sidebar .desktop-folder-rail .folder-rail-icon svg,
+ :root[data-desktop=true] .sidebar .desktop-folder-rail .folder-rail-edit svg{width:21px;height:21px}
+ :root[data-desktop=true] .sidebar .folder-rail-icon .folder-unread:not(:empty){position:static;box-shadow:none}
+}
+@media(min-width:761px){
+ :root[data-desktop=true] .app>.sidebar.desktop-folder-sidebar,
+ :root[data-desktop=true] .app>.sidebar>.desktop-folder-rail{background:#26384d}
+ :root[data-desktop=true] .app>.sidebar.desktop-folder-sidebar .main-menu>summary,
+ :root[data-desktop=true] .app>.sidebar>.desktop-folder-rail>button{color:#afc0d3}
+ :root[data-desktop=true] .app>.sidebar.desktop-folder-sidebar .main-menu>summary:hover,
+ :root[data-desktop=true] .app>.sidebar>.desktop-folder-rail>button:hover{background:#31475f;color:white}
+ :root[data-desktop=true] .app>.sidebar>.desktop-folder-rail>button.selected{background:#18283b;color:#69bdff;box-shadow:none}
+ :root[data-desktop=true] .app>.sidebar .desktop-folder-rail .folder-unread:not(:empty){box-shadow:0 0 0 2px #26384d}
+ :root[data-desktop=true] .app>.sidebar .desktop-folder-rail>.selected .folder-unread:not(:empty){box-shadow:0 0 0 2px #18283b}
+}
+:root[data-desktop=true] .sidebar .folder-context-menu{width:min(258px,calc(100vw - 16px));font-size:14px}
+:root[data-desktop=true] .sidebar .folder-context-menu svg{flex:0 0 20px;width:20px;height:20px;color:var(--muted)}

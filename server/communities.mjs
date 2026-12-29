@@ -54,6 +54,7 @@ export function communities({db,member,broadcast,publish,json,body,userById,onli
     CASE WHEN c.kind='direct' THEN peer.username ELSE c.kind END AS username,
     CASE WHEN c.pair='official-volna-news' THEN '/icons/icon-192.png' WHEN c.kind='direct' AND peer.avatar_hidden=0 THEN CASE WHEN peer.avatar_id IS NOT NULL THEN '/api/files/'||peer.avatar_id ELSE NULL END END AS avatar_url,
     CASE WHEN c.kind='saved' THEN 1 ELSE 0 END AS saved,
+    EXISTS(SELECT 1 FROM bot_menus b WHERE b.user_id=peer.id AND (b.owner_id IS NULL OR b.owner_id=me.user_id)) AS is_bot,
     CASE WHEN (c.topic_closed=1 AND me.role NOT IN ('owner','admin')) OR c.admin_locked=1 OR COALESCE((SELECT admin_locked FROM chats WHERE id=c.parent_id),0)=1 THEN 0 WHEN (c.kind='channel' OR c.kind='group' AND c.posting_policy='admins') AND me.role NOT IN ('owner','admin') THEN 0 ELSE 1 END AS can_send,
     (SELECT COUNT(*) FROM members WHERE chat_id=c.id) AS member_count,
     (SELECT CASE WHEN deleted_at IS NOT NULL THEN 'Сообщение удалено' WHEN text='' THEN 'Вложение' ELSE text END FROM messages WHERE chat_id=c.id AND id>COALESCE(vis.hidden_before,0) ORDER BY id DESC LIMIT 1) AS last_text,
@@ -61,6 +62,7 @@ export function communities({db,member,broadcast,publish,json,body,userById,onli
     (SELECT id FROM messages WHERE chat_id=c.id AND id>COALESCE(vis.hidden_before,0) ORDER BY id DESC LIMIT 1) AS last_id,
     (SELECT sender_id FROM messages WHERE chat_id=c.id AND id>COALESCE(vis.hidden_before,0) ORDER BY id DESC LIMIT 1) AS last_sender_id,
     (SELECT COUNT(*) FROM messages WHERE chat_id=c.id AND id>MAX(me.last_read,COALESCE(vis.hidden_before,0)) AND sender_id<>? AND deleted_at IS NULL) AS unread,
+    (SELECT id FROM messages WHERE chat_id=c.id AND id>MAX(me.last_read,COALESCE(vis.hidden_before,0)) AND sender_id<>me.user_id AND deleted_at IS NULL ORDER BY id LIMIT 1) AS first_unread_id,
     COALESCE(pref.manual_unread,0) AS manual_unread,COALESCE(pref.archived,0) AS archived,COALESCE(pref.muted,0) AS muted,COALESCE(pref.pinned,0) AS pinned
     FROM chats c JOIN members me ON me.chat_id=c.id AND me.user_id=?
     LEFT JOIN chat_visibility vis ON vis.chat_id=c.id AND vis.user_id=me.user_id

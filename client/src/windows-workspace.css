@@ -1,21 +1,21 @@
 /* Desktop workspace. Preserve personal colours, wallpaper, message size and density. */
 :root[data-desktop=true]{
- --desktop-bar:58px;--desktop-blue:#69baff;--desktop-blue-ink:#0b2440;
- --panel:#152234;--bg:#0e1929;--input:#213249;--hover:#20334a;
- --text:#edf4fd;--muted:#a3b6cd;--border:#b8d7ff1a;--in:#1e3046;
- --out:color-mix(in srgb,var(--accent) 32%,#163557);
+ --desktop-bar:54px;--desktop-blue:#65b8f5;--desktop-blue-ink:#0b2440;
+ --panel:#17212b;--bg:#0e1621;--input:#242f3d;--hover:#202e3d;
+ --text:#f2f5f8;--muted:#95a9bb;--border:#a1bbd51a;--in:#182533;
+ --out:color-mix(in srgb,var(--accent) 25%,#193655);
  --desktop-active:color-mix(in srgb,var(--accent) 24%,var(--panel));
 }
 :root[data-desktop=true][data-theme=light]{
- --desktop-blue:#0968c4;--desktop-blue-ink:white;
- --panel:white;--bg:#ecf2f8;--input:#eff3f8;--hover:#f1f5fa;
- --text:#17263a;--muted:#60748d;--border:#1238591c;--in:white;
- --out:color-mix(in srgb,var(--accent) 13%,white);
+ --desktop-blue:#1976b8;--desktop-blue-ink:white;
+ --panel:white;--bg:#e7edf1;--input:#f1f3f5;--hover:#f1f3f5;
+ --text:#16212a;--muted:#73818c;--border:#24374921;--in:white;
+ --out:var(--custom-out,#eeffde);
  --desktop-active:color-mix(in srgb,var(--accent) 14%,var(--panel));
 }
 :root[data-desktop=true] :is(button,summary,[tabindex="0"]):focus-visible{outline:2px solid var(--desktop-blue);outline-offset:-3px}
-:root[data-desktop=true] .app:after{opacity:.048}
-:root[data-desktop=true][data-theme=light] .app:after{opacity:.059}
+:root[data-desktop=true] .app:after{opacity:.052}
+:root[data-desktop=true][data-theme=light] .app:after{opacity:.071}
 :root[data-desktop=true] .app :is(.sidebar-head,.conversation-head){
  height:var(--desktop-bar);min-height:var(--desktop-bar);border-bottom:1px solid var(--border);
  background:var(--panel);gap:8px;padding:8px 12px
@@ -90,7 +90,7 @@
 [data-desktop=true] .conversation .composer .emoji-editor{font-size:max(var(--message-size),14px)}
 [data-desktop=true] .conversation .composer .send-button{color:var(--desktop-blue)}
 [data-desktop=true] .conversation .composer>.emoji-panel:not(.emoji-docked){right:0;max-width:100%;border:1px solid var(--border);border-radius:14px}
-[data-desktop=true] .messages .message-row>.message:not(.expression-bubble,.media-voice,.message-selected){padding-inline:11px}
+[data-desktop=true] .messages .message-row>.message:not(.expression-bubble,.media-voice,.message-selected,.media-photo,.emoji-only-message){padding-inline:10px}
 [data-desktop=true] .messages .message:not(.expression-bubble) .message-meta{font-size:11px;font-variant-numeric:tabular-nums}
 [data-desktop=true] .app .info-panel{border-left:1px solid var(--border)}
 [data-desktop=true] .info-panel>header{min-height:var(--desktop-bar);padding:0 14px;border-bottom:1px solid var(--border)}

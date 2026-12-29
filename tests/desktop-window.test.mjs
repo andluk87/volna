@@ -21,6 +21,10 @@ test('desktop saves normal geometry while maximized and tolerates missing state'
 test('desktop shortcuts ignore keyup, auto repeat and conflicting modifiers',()=>{
  const key=(value,extra={})=>({type:'keyDown',key:value,control:true,...extra});
  assert.equal(desktopShortcut(key('k')),'search');assert.equal(desktopShortcut(key('f')),'chat-search');assert.equal(desktopShortcut(key(',')),'settings');
+ assert.equal(desktopShortcut(key('л',{code:'KeyK'})),'search');
+ assert.equal(desktopShortcut(key('а',{code:'KeyF'})),'chat-search');
+ assert.equal(desktopShortcut(key('б',{code:'Comma'})),'settings');
+ assert.equal(desktopShortcut(key('ц',{code:'KeyW'})),'close');
  assert.equal(desktopShortcut(key('ArrowDown',{control:false,alt:true})),'next-chat');
  for(const extra of [{type:'keyUp'},{isAutoRepeat:true},{meta:true},{alt:true}])assert.equal(desktopShortcut(key('k',extra)),null);
 });
