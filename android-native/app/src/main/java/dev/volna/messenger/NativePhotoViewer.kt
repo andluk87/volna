@@ -11,9 +11,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -28,7 +25,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
-import coil.compose.AsyncImage
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import coil.imageLoader
+import android.net.ConnectivityManager
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
@@ -41,7 +43,7 @@ internal data class PhotoStroke(val color: Int, val width: Float, val points: Li
 internal fun photoBitmap(file: File, edge: Int = 2048): Bitmap {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }; BitmapFactory.decodeFile(file.path, bounds)
     require(bounds.outWidth > 0 && bounds.outHeight > 0) { "Не удалось прочитать фото" }
-    var sample = 1; while (maxOf(bounds.outWidth, bounds.outHeight) / sample > edge * 2) sample *= 2
+    val sample = nativePhotoSampleSize(bounds.outWidth, bounds.outHeight, edge)
     val source = if (Build.VERSION.SDK_INT >= 28) android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(file)) { decoder, info, _ ->
         decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
         val scale = minOf(1f, edge.toFloat() / maxOf(info.size.width, info.size.height))
@@ -83,37 +85,106 @@ internal fun saveMediaToGallery(context: android.content.Context, source: File, 
 internal fun NativePhotoViewer(initial: VolnaMessage, gallery: List<VolnaMessage>, token: String, api: NativeApi, onEditedReady: (File) -> Unit, canDelete: (VolnaMessage) -> Boolean, onAction: (VolnaMessage, String) -> Unit, onDismiss: () -> Unit, albumOnly: Boolean = true, canReply: (VolnaMessage) -> Boolean = { true }, onDelete: suspend (VolnaMessage) -> VolnaMessage = { withContext(Dispatchers.IO) { api.deleteMessage(token,it.id) } }) {
     val context = LocalContext.current; val scope = rememberCoroutineScope()
     val window = remember(initial.id, token) { NativeMediaWindow(initial,gallery,token,api,scopeAlbum=albumOnly) }
-    val photos = window.items; val selected = window.selected; val index = window.index; val message = window.current ?: initial
+    val photos = window.items; val index = window.index; val message = window.current ?: initial
     val video = message.attachmentMime?.startsWith("video/") == true
-    var panels by remember { mutableStateOf(true) }; var information by remember { mutableStateOf(false) }; var attempt by remember { mutableStateOf(0) }
+    var panels by remember { mutableStateOf(true) }; var information by remember { mutableStateOf(false) }; var attempt by remember(message.id, token) { mutableIntStateOf(0) }
     val account = NativeCredentials.accountId(token)
-    fun step(delta: Int) { if(window.loading&&!window.ready)return;photos.getOrNull(index+delta)?.let { window.selected=it.id;panels=true } }
-    var source by remember(message.id) { mutableStateOf<File?>(null) }; val edits = remember { mutableStateMapOf<Long, File>() }
+    var source by remember(message.id, message.attachmentId, token, attempt) { mutableStateOf<File?>(null) }
+    val edits = remember(token) { mutableStateMapOf<Long, File>() }
     val file = edits[message.id] ?: source
-    var busy by remember { mutableStateOf(false) }; var error by remember { mutableStateOf("") }; var status by remember { mutableStateOf("") }
-    var menu by remember { mutableStateOf(false) }; var drawing by remember { mutableStateOf(false) }; var deleting by remember { mutableStateOf(false) }; var sticker by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var mediaError by remember(message.id, token, attempt) { mutableStateOf("") }
+    var error by remember(message.id, token) { mutableStateOf("") }
+    var status by remember(message.id, token) { mutableStateOf("") }
+    var menu by remember(message.id) { mutableStateOf(false) }
+    var drawing by remember(message.id) { mutableStateOf(false) }
+    var deleting by remember(message.id) { mutableStateOf(false) }
+    var sticker by remember(message.id) { mutableStateOf(false) }
+    fun step(delta: Int) {
+        if (busy) return
+        photos.getOrNull(index + delta)?.let { window.selected = it.id }
+    }
     var title by remember { mutableStateOf("Стикер из фото") }; var draftKey by remember { mutableStateOf("") }; var uploaded by remember { mutableStateOf<String?>(null) }; var nonce by remember { mutableStateOf(UUID.randomUUID().toString()) }
     fun run(block: suspend () -> Unit) { scope.launch { busy = true; error = ""; menu = false; try { block() } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (problem: Exception) { error = problem.message ?: "Действие не выполнено" } finally { busy = false } } }
     fun save() { val current = file ?: return; run { withContext(Dispatchers.IO) { saveMediaToGallery(context, current, if (edits.containsKey(message.id)) "image/png" else message.attachmentMime ?: "image/jpeg") }; status = "Фото сохранено в галерею" } }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if (granted) save() else error = "Для сохранения разрешите доступ к галерее" }
     LaunchedEffect(initial.id, token) { window.load() }
     LaunchedEffect(index,window.before,window.after,window.ready) { if(index>=0&&window.ready){if(index<5)window.load("before");if(index>=window.items.size-5)window.load("after")} }
-    LaunchedEffect(token) { MessagingService.events.collect { event -> if(event.account==account&&event.message.chatId==initial.chatId) { if(event.message.deleted){nativeMediaFile(context,token,event.message.copy(attachmentId=window.items.firstOrNull{it.id==event.message.id}?.attachmentId,attachmentName=window.items.firstOrNull{it.id==event.message.id}?.attachmentName)).delete()};window.update(event.message) } } }
-    LaunchedEffect(token, initial.chatId) { MessagingService.signals.collect { event -> if(event.account==account&&event.chatId==initial.chatId&&event.type in listOf("removed","history-cleared"))window.deny() } }
-    LaunchedEffect(window.denied) { if(window.denied)withContext(Dispatchers.IO){File(context.cacheDir,"attachments/media/$account").deleteRecursively()} }
-    LaunchedEffect(message.id, token, attempt, window.current != null) {
-        source = nativeMediaFile(context,token,message).takeIf { it.isFile && it.length()>0 };error="";status=""
-        if(window.current!=null)try { source=cachedNativeMedia(context,token,message,api) }
-        catch(cancelled:kotlinx.coroutines.CancellationException){throw cancelled}
-        catch(problem:Exception){error=problem.message?:"Не удалось загрузить медиа";if(problem is NativeApiException&&problem.status in listOf(401,403,404)){nativeMediaFile(context,token,message).delete();window.remove(message.id)}}
+    LaunchedEffect(token, initial.chatId) {
+        MessagingService.events.collect { event ->
+            if (event.account == account && event.message.chatId == initial.chatId) {
+                window.update(event.message)
+                if (event.message.deleted) edits.remove(event.message.id)
+            }
+        }
     }
-    LaunchedEffect(message.id,window.items.size,token) { if(index>=0)kotlinx.coroutines.coroutineScope { photos.subList(maxOf(0,index-2),minOf(photos.size,index+3)).filter { it.id!=message.id&&it.attachmentMime?.startsWith("image/")==true&&it.attachmentSize<=8L*1024*1024 }.forEach { neighbor -> launch { try {cachedNativeMedia(context,token,neighbor,api)}catch(cancelled:kotlinx.coroutines.CancellationException){throw cancelled}catch(_:Exception){} } } } }
-    val titleText=if(window.complete) "Медиа ${index+1} / ${photos.size}" else "Медиа"
-    NativeMediaFrame(titleText,panels,{if(!busy)onDismiss()}) {
+    LaunchedEffect(token, initial.chatId) {
+        MessagingService.signals.collect { event ->
+            if (event.account == account && event.chatId == initial.chatId && event.type in listOf("removed", "history-cleared")) window.deny()
+        }
+    }
+    LaunchedEffect(token, initial.chatId, window.denied) {
+        if (window.denied) {
+            edits.clear()
+            evictNativeMedia(context, token, initial.chatId)
+        }
+    }
+    val available = window.current != null
+    LaunchedEffect(message.id, message.attachmentId, token, attempt, available) {
+        if (!available) return@LaunchedEffect
+        try {
+            // The history and viewer share the same in-flight download. Coil reads local files only.
+            if (attempt > 0) evictNativeMedia(context, token, message.chatId, message.id)
+            source = cachedNativeMedia(context, token, message, api)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (problem: Exception) {
+            if (problem is NativeApiException && problem.status in listOf(401, 403, 404)) {
+                evictNativeMedia(context, token, message.chatId, message.id)
+                window.remove(message.id)
+            } else mediaError = problem.message ?: "Не удалось загрузить медиа"
+        }
+    }
+    val neighbors = remember(photos, index) { nativeViewerNeighbors(photos, index) }
+    LaunchedEffect(token, message.id, source, neighbors, window.ready) {
+        if (source == null || neighbors.isEmpty() || !window.ready) return@LaunchedEffect
+        // Rapid swipes cancel this grace period. No speculative downloads on metered networks.
+        delay(220)
+        val unmetered = withContext(Dispatchers.IO) {
+            runCatching { context.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered == false }.getOrDefault(false)
+        }
+        if (!unmetered) return@LaunchedEffect
+        for (neighbor in neighbors) {
+            try {
+                val local = cachedNativeMedia(context, token, neighbor, api, prefetch = true)
+                context.imageLoader.execute(nativeHistoryImageRequest(context, token, neighbor, local))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Optional warm-up; navigating to this item will retry at foreground priority.
+            }
+        }
+    }
+    val titleText = if (window.complete && available) "Медиа ${index + 1} / ${photos.size}" else "Медиа"
+    val scrim = Color.Black.copy(alpha = .64f)
+    NativeMediaFrame(titleText, panels || !available, { if (!busy) onDismiss() }, backdrop = {
+        if (available) key(token, message.id) {
+            NativeMediaSurface(message, file, token, ::step, { if (!busy) onDismiss() }, { panels = !panels },
+                { mediaError = it }, Modifier.fillMaxSize(), photos.getOrNull(index - 1), photos.getOrNull(index + 1),
+                loading = file == null && mediaError.isBlank())
+        }
+    }) {
         if(window.current==null) { Text("Медиа удалено или недоступно",color=Color.White,modifier=Modifier.padding(16.dp));if(window.error.isNotBlank())Text(window.error,color=Color.White);TextButton(onClick={scope.launch{window.load()}}){Text("Повторить загрузку")};return@NativeMediaFrame }
-        if(panels) Column(Modifier.fillMaxWidth().background(Color.Black).padding(horizontal=12.dp)) { Text(message.senderName,color=Color.White);Text(nativeMediaDate(message.createdAt),color=Color.White) }
-        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides Color.White) {
-        Row(Modifier.fillMaxWidth().height(48.dp).graphicsLayer { alpha=if(panels)1f else 0f }, horizontalArrangement = Arrangement.SpaceEvenly) {
+        CompositionLocalProvider(LocalContentColor provides Color.White) {
+        if (panels) Row(
+            Modifier.fillMaxWidth().background(scrim).padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(message.senderName, color = Color.White, maxLines = 1)
+                Text(remember(message.createdAt) { nativeMediaDate(message.createdAt) }, color = Color.LightGray,
+                    maxLines = 1, style = MaterialTheme.typography.bodySmall)
+            }
             TextButton(enabled = panels && file != null && !busy && !video, onClick = { drawing = true }) { NativeText("Рисовать",color=Color.White) }
             Box { TextButton(enabled = !busy && panels, onClick = { menu = true }) { NativeText("Меню ⋮",color=Color.White) }; DropdownMenu(menu, { menu = false }) {
                 DropdownMenuItem(text = { NativeText("Информация") }, onClick = { menu=false;information=true })
@@ -128,14 +199,22 @@ internal fun NativePhotoViewer(initial: VolnaMessage, gallery: List<VolnaMessage
                 if (canDelete(message)) DropdownMenuItem(text = { NativeText("Удалить") }, onClick = { menu = false; deleting = true })
             } }
         }
-        NativeMediaSurface(message,file,token,::step,{if(!busy)onDismiss()},{panels=!panels},{error=it},Modifier.weight(1f).fillMaxWidth())
-        if(panels && message.text.isNotBlank()) Text(message.text,color=Color.White,modifier=Modifier.fillMaxWidth().heightIn(max=140.dp).padding(12.dp))
-        if(edits.containsKey(message.id)) NativeText("Изменённая копия — сохраните или поделитесь ею",Modifier.padding(8.dp),color=Color.White)
-        if(error.isNotBlank()) {ErrorBanner(error,Modifier.padding(8.dp));TextButton(onClick={attempt++}){Text("Повторить загрузку")}}
-        if(window.error.isNotBlank()){Text(window.error,color=Color.White);TextButton(onClick={scope.launch{window.load()}}){Text("Повторить загрузку списка")}}
-        if(status.isNotBlank())Text(status,color=Color.White,modifier=Modifier.padding(8.dp))
-        if(busy||window.loading)LinearProgressIndicator(Modifier.fillMaxWidth())
-        Row(Modifier.fillMaxWidth().height(48.dp).graphicsLayer{alpha=if(panels)1f else 0f},horizontalArrangement=Arrangement.SpaceBetween) {
+        Spacer(Modifier.weight(1f))
+        if (panels && message.text.isNotBlank()) Text(message.text, color = Color.White,
+            modifier = Modifier.fillMaxWidth().heightIn(max = 140.dp).background(scrim).padding(12.dp))
+        if (panels && edits.containsKey(message.id)) NativeText("Изменённая копия — сохраните или поделитесь ею", Modifier.background(scrim).padding(8.dp), color = Color.White)
+        if (error.isNotBlank()) ErrorBanner(error, Modifier.padding(8.dp))
+        if (mediaError.isNotBlank()) {
+            ErrorBanner(mediaError, Modifier.padding(8.dp))
+            TextButton(onClick = { attempt++ }, modifier = Modifier.background(scrim)) { Text("Повторить загрузку", color = Color.White) }
+        }
+        if (panels && window.error.isNotBlank()) {
+            Text(window.error, color = Color.White, modifier = Modifier.background(scrim).padding(horizontal = 8.dp))
+            TextButton(onClick = { scope.launch { window.load() } }, modifier = Modifier.background(scrim)) { Text("Повторить загрузку списка", color = Color.White) }
+        }
+        if (status.isNotBlank()) Text(status, color = Color.White, modifier = Modifier.background(scrim).padding(8.dp))
+        if (busy || (window.loading && !window.ready)) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (panels) Row(Modifier.fillMaxWidth().height(48.dp).background(scrim), horizontalArrangement = Arrangement.SpaceBetween) {
             TextButton(enabled=panels&&index>0&&!busy,onClick={step(-1)}){Text("← Назад")}
             TextButton(enabled=panels&&index<photos.lastIndex&&!busy,onClick={step(1)}){Text("Далее →")}
         }
@@ -143,7 +222,7 @@ internal fun NativePhotoViewer(initial: VolnaMessage, gallery: List<VolnaMessage
     }
     if(information)NativeFullScreen("Информация о медиа",{information=false}){NativeText(message.attachmentName.orEmpty(),Modifier.padding(12.dp));NativeText(message.senderName);NativeText(nativeMediaDate(message.createdAt));NativeText("${message.attachmentMime} · ${message.attachmentSize/1024} КБ")}
     if (drawing && file != null) NativePhotoDrawing(file, { drawing = false }) { edits[message.id] = it; drawing = false }
-    if (deleting) AlertDialog(onDismissRequest = { deleting = false }, title = { NativeText("Удалить фото?") }, text = { NativeText("Сообщение будет удалено из чата.") }, confirmButton = { TextButton(onClick = { deleting = false; run { val updated=onDelete(message);nativeMediaFile(context,token,message).delete();window.remove(message.id);onAction(updated,"deleted") } }) { NativeText("Удалить") } }, dismissButton = { TextButton(onClick = { deleting = false }) { NativeText("Отмена") } })
+    if (deleting) AlertDialog(onDismissRequest = { deleting = false }, title = { NativeText("Удалить фото?") }, text = { NativeText("Сообщение будет удалено из чата.") }, confirmButton = { TextButton(onClick = { deleting = false; run { val updated=onDelete(message);window.remove(message.id);onAction(updated,"deleted");withContext(kotlinx.coroutines.NonCancellable){evictNativeMedia(context,token,message.chatId,message.id)} } }) { NativeText("Удалить") } }, dismissButton = { TextButton(onClick = { deleting = false }) { NativeText("Отмена") } })
     if (sticker) NativeFullScreen("Создать стикер", { if (!busy) sticker = false }) {
         OutlinedTextField(title, { title = it.take(64) }, label = { NativeText("Название личного набора") }, enabled = !busy, modifier = Modifier.fillMaxWidth().padding(12.dp))
         NativeText("Будет создан ваш личный набор со стикером из этого фото.", Modifier.padding(12.dp))
@@ -159,14 +238,14 @@ private fun NativePhotoDrawing(file: File, onDismiss: () -> Unit, onApply: (File
     val strokes = remember { mutableStateListOf<PhotoStroke>() }; val redo = remember { mutableStateListOf<PhotoStroke>() }; var color by remember { mutableStateOf(Color.Red) }; var width by remember { mutableStateOf(.008f) }
     var current by remember { mutableStateOf<PhotoStroke?>(null) }
     LaunchedEffect(file) { try { bitmap = withContext(Dispatchers.IO) { photoBitmap(file) } } catch (problem: Exception) { error = problem.message ?: "Не удалось открыть фото" } }
-    DisposableEffect(file) { onDispose { bitmap?.recycle() } }
+    // The preview and renderer share the same bitmap. Let Android release it after any pending draw.
     fun close() { if (strokes.isEmpty()) onDismiss() else discard = true }
     NativeFullScreen("Рисовать на копии", ::close) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) { listOf(Color.Red, Color.Yellow, Color.Green, Color.Blue, Color.White, Color.Black).forEach { c -> TextButton(onClick = { color = c }) { Box(Modifier.size(if (color == c) 28.dp else 20.dp).background(c)) } } }
         Slider(width, { width = it }, valueRange = .003f.. .03f, modifier = Modifier.padding(horizontal = 16.dp))
         val image = bitmap
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { if (image != null) Box(Modifier.aspectRatio(image.width.toFloat()/image.height).fillMaxSize()) {
-            AsyncImage(file, "Фото для рисования", contentScale = ContentScale.FillBounds, modifier = Modifier.fillMaxSize())
+            Image(image.asImageBitmap(), "Фото для рисования", contentScale = ContentScale.FillBounds, modifier = Modifier.fillMaxSize())
             Canvas(Modifier.fillMaxSize().pointerInput(color, width) { detectDragGestures(onDragStart = { p -> current = PhotoStroke(color.toArgb(), width, listOf(Offset((p.x/size.width).coerceIn(0f,1f),(p.y/size.height).coerceIn(0f,1f)))) }, onDrag = { change, _ -> change.consume(); current = current?.let { it.copy(points = it.points + Offset((change.position.x/size.width).coerceIn(0f,1f),(change.position.y/size.height).coerceIn(0f,1f))) } }, onDragEnd = { current?.let { strokes.add(it); redo.clear() }; current = null }, onDragCancel = { current = null }) }) { (strokes + listOfNotNull(current)).forEach { stroke -> stroke.points.zipWithNext().forEach { (a,b) -> drawLine(Color(stroke.color), Offset(a.x*size.width,a.y*size.height), Offset(b.x*size.width,b.y*size.height), stroke.width*size.width, StrokeCap.Round) } } }
         } else CircularProgressIndicator() }
         if (error.isNotBlank()) ErrorBanner(error)

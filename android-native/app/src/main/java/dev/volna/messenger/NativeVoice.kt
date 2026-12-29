@@ -9,8 +9,12 @@ import android.media.MediaFormat
 import android.media.MediaPlayer
 import android.util.LruCache
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import android.os.SystemClock
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -51,39 +55,70 @@ internal data class NativeVoiceData(val file: File, val durationMs: Int, val wav
 /** Decode the actual recording once. Limit work and disk use; never invent a waveform. */
 internal object NativeVoiceRepository {
     private val cache = LruCache<String, NativeVoiceData>(80)
-    private val lock = Mutex()
+    private val transfers = NativeVoiceTransfers()
+    private val api by lazy { NativeApi(BuildConfig.API_BASE_URL) }
     private val decodeLock = Mutex()
-    suspend fun seed(context: Context, token: String, message: VolnaMessage, source: File) = withContext(Dispatchers.IO) {
-        val id = message.attachmentId ?: return@withContext
-        val session = MessageDigest.getInstance("SHA-256").digest(token.toByteArray()).take(12).joinToString("") { "%02x".format(it.toInt() and 255) }
-        val key = "$session/$id"
-        val file = lock.withLock { File(context.cacheDir, "voices/$session/$id").also { it.parentFile?.mkdirs(); source.copyTo(it, overwrite = true) } }
-        decodeLock.withLock { cache.put(key, decodeVoice(file)) }
-    }
-    suspend fun load(context: Context, token: String, message: VolnaMessage, waveform: Boolean = true): NativeVoiceData = withContext(Dispatchers.IO) {
+    private val trimLock = Mutex()
+    private val attachmentPattern = Regex("[a-f0-9]{48}")
+    private fun target(context: Context, token: String, message: VolnaMessage): File {
         val id = message.attachmentId ?: error("Нет аудиовложения")
+        require(attachmentPattern.matches(id)) { "Некорректное вложение" }
         val session = MessageDigest.getInstance("SHA-256").digest(token.toByteArray()).take(12).joinToString("") { "%02x".format(it.toInt() and 255) }
-        val key = "$session/$id"
-        cache.get(key)?.takeIf { it.file.isFile }?.let { return@withContext it }
-        val file = lock.withLock {
-            val cacheRoot = File(context.cacheDir, "voices")
-            val directory = File(cacheRoot, session).apply { mkdirs() }
-            val file = File(directory, id)
-            if (!file.isFile || file.length() == 0L || message.attachmentSize > 0 && file.length() != message.attachmentSize) {
-                NativeApi(BuildConfig.API_BASE_URL).downloadAttachment(token, id, file)
-            }
-            file.setLastModified(System.currentTimeMillis())
-            val cachedFiles = cacheRoot.walkTopDown().filter { it.isFile }.toList()
-            var total = cachedFiles.sumOf { it.length() }
-            cachedFiles.sortedBy { it.lastModified() }.forEach { old ->
-                if (total > 64L * 1024 * 1024 && old != file && old.isFile) { val size = old.length(); if (old.delete()) total -= size }
-            }
-            file
+        return File(context.cacheDir, "voices/$session/$id")
+    }
+
+    private fun valid(file: File, expected: Long) = file.isFile && file.length().let { it > 0 && (expected <= 0 || it == expected) }
+
+    // Only scan after adding bytes. Playing an existing file must not cause
+    // a walk of every account directory or remove an in-flight download.
+    private suspend fun trim(context: Context, keep: File) = trimLock.withLock {
+        val files = File(context.cacheDir, "voices").walkTopDown()
+            .filter { it.isFile && attachmentPattern.matches(it.name) }.toList()
+        var bytes = files.sumOf { it.length() }
+        val limit = 64L * 1024 * 1024
+        if (bytes <= limit) return@withLock
+        for (old in files.sortedBy { it.lastModified() }) {
+            if (bytes <= limit) break
+            if (old == keep) continue
+            val length = old.length()
+            if (old.delete()) { bytes -= length; cache.remove(old.path) }
         }
-        // Playback never queues behind waveform decoding of other visible messages.
+    }
+
+    suspend fun seed(context: Context, token: String, message: VolnaMessage, source: File) = withContext(Dispatchers.IO) {
+        val file = target(context, token, message)
+        transfers.access(file.path, background = false) {
+            if (valid(file, message.attachmentSize)) return@access
+            val dir = checkNotNull(file.parentFile)
+            dir.mkdirs()
+            val temp = File.createTempFile("recording-", ".part", dir)
+            try {
+                source.copyTo(temp, overwrite = true)
+                check(valid(temp, message.attachmentSize) && temp.renameTo(file)) { "Не удалось сохранить аудио" }
+                cache.remove(file.path)
+                trim(context, file)
+            } finally { temp.delete() }
+        }
+        // The visible bubble requests the waveform separately. Do not hold
+        // the sent-message acknowledgement while a codec runs.
+    }
+
+    suspend fun load(context: Context, token: String, message: VolnaMessage, waveform: Boolean = true): NativeVoiceData = withContext(Dispatchers.IO) {
+        val file = target(context, token, message)
+        val key = file.path
+        val expected = message.attachmentSize
+        cache.get(key)?.takeIf { valid(file, expected) }?.let { return@withContext it }
+        transfers.access(key, background = waveform && !valid(file, expected)) {
+            if (!valid(file, expected)) {
+                cache.remove(key)
+                api.downloadMedia(token, message, file)
+                check(valid(file, expected)) { "Аудиозапись загружена не полностью" }
+                trim(context, file)
+            } else file.setLastModified(System.currentTimeMillis())
+        }
         if (!waveform) return@withContext NativeVoiceData(file, 0, emptyList())
         decodeLock.withLock {
-            cache.get(key)?.takeIf { it.file.isFile } ?: decodeVoice(file).also { cache.put(key, it) }
+            cache.get(key) ?: decodeVoice(file).also { cache.put(key, it) }
         }
     }
 
@@ -111,6 +146,7 @@ internal object NativeVoiceRepository {
             var sampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceAtLeast(1)
             var encoding = AudioFormat.ENCODING_PCM_16BIT
             val deadline = android.os.SystemClock.elapsedRealtime() + 10_000
+            var finished = false
             while (android.os.SystemClock.elapsedRealtime() < deadline) {
                 currentCoroutineContext().ensureActive()
                 if (!inputEnded) {
@@ -141,9 +177,10 @@ internal object NativeVoiceRepository {
                         }
                     }
                     decoder.releaseOutputBuffer(outputIndex, false)
-                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
+                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) { finished = true; break }
                 }
             }
+            if (!finished) return NativeVoiceData(file, duration, emptyList())
             val maximum = peaks.maxOrNull()?.coerceAtLeast(.001f) ?: 1f
             return NativeVoiceData(file, duration, peaks.map { (it / maximum).coerceAtLeast(.07f) })
         } catch (cancelled: CancellationException) { throw cancelled }
@@ -179,22 +216,80 @@ internal class NativeVoicePlayback(context: Context, private val onError: (Strin
         private set
 
     private val audioManager=app.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
-    private var musicFocus: android.media.AudioFocusRequest? = null
+    private var focusRequest: android.media.AudioFocusRequest? = null
     var musicSpeed by mutableStateOf(prefs.getFloat("music_speed",1f).takeIf{it in listOf(1f,1.5f,2f)}?:1f)
         private set
-    fun pauseMusic() { if(loading){stop();return};runCatching{player?.pause()};playing=false;ticker?.cancel();musicFocus?.let{audioManager.abandonAudioFocusRequest(it)};musicFocus=null }
-    private fun requestMusicFocus(): Boolean {
-        if(!isMusic)return true
-        var request=musicFocus
-        if(request==null){
-            lateinit var created: android.media.AudioFocusRequest
-            created=android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN)
-                .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
-                .setOnAudioFocusChangeListener{change->if(change<=0)scope.launch{if(musicFocus===created)pauseMusic()}}.build()
-            request=created;musicFocus=created
-        }
-        return audioManager.requestAudioFocus(request)==android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+    private var sampledAt = 0L
+    private var seekPending = false
+
+    /** Read this from draw/frame code, never poll MediaPlayer on every frame. */
+    fun displayedPosition(): Int =
+        if (!playing || seekPending) positionMs
+        else nativeVoiceFrame(positionMs, SystemClock.elapsedRealtime() - sampledAt, speed, durationMs)
+
+    private fun releaseFocus() {
+        focusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+        focusRequest = null
     }
+
+    fun pauseMusic() {
+        if (loading) { stop(); return }
+        if (playing) {
+            val current = player
+            runCatching { current?.pause() }
+            if (current != null && !seekPending) sample(current)
+        }
+        playing = false
+        ticker?.cancel()
+        releaseFocus()
+    }
+
+    private fun requestFocus(): Boolean {
+        val music = isMusic
+        lateinit var request: android.media.AudioFocusRequest
+        request = android.media.AudioFocusRequest.Builder(
+            if (music) android.media.AudioManager.AUDIOFOCUS_GAIN else android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+        ).setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(if (music) AudioAttributes.CONTENT_TYPE_MUSIC else AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            .setOnAudioFocusChangeListener { change ->
+                if (change < 0) scope.launch { if (focusRequest === request) pauseMusic() }
+            }.build()
+        if (audioManager.requestAudioFocus(request) != android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+            onError("Другому приложению нужен звук. Повторите воспроизведение позже.")
+            return false
+        }
+        focusRequest = request
+        return true
+    }
+
+    private fun resume(current: MediaPlayer) {
+        if (!requestFocus()) return
+        // Android can implicitly start a paused MediaPlayer when a nonzero
+        // playback speed is applied. Only do that after acquiring focus.
+        current.playbackParams = android.media.PlaybackParams().setPitch(1f).setSpeed(if (isMusic) musicSpeed else speed)
+        current.start()
+        playing = true
+        sampledAt = SystemClock.elapsedRealtime()
+        startTicker(current)
+    }
+
+    private fun seekPrepared(current: MediaPlayer, position: Int) {
+        positionMs = position.coerceIn(0, durationMs)
+        sampledAt = SystemClock.elapsedRealtime()
+        seekPending = true
+        current.seekTo(positionMs.toLong(), MediaPlayer.SEEK_CLOSEST)
+    }
+
+    private fun sample(current: MediaPlayer) {
+        val now = SystemClock.elapsedRealtime()
+        if (seekPending && now - sampledAt < 1200L) return
+        val observed = runCatching { current.currentPosition }.getOrNull() ?: return
+        if (observed < 0) return
+        seekPending = false
+        positionMs = observed.coerceAtMost(durationMs)
+        sampledAt = now
+    }
+
     private val noisyReceiver=object:android.content.BroadcastReceiver(){override fun onReceive(context:Context,intent:android.content.Intent){if(intent.action==android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY)pauseMusic()}}
     init { androidx.core.content.ContextCompat.registerReceiver(app,noisyReceiver,android.content.IntentFilter(android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY),androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED) }
     var currentMessage by mutableStateOf<VolnaMessage?>(null)
@@ -220,30 +315,36 @@ internal class NativeVoicePlayback(context: Context, private val onError: (Strin
         if(direction<0&&positionMs>3000){seekCurrent(0f);return}
         val next=nativeMusicNext(queue.map{it.id},message.id,direction,shuffle,repeatMode=="all")
         if(next!=null)queue.firstOrNull{it.id==next}?.let{open(musicToken,it,0,true)}
-        else if(completed){playing=false;positionMs=durationMs;ticker?.cancel()}
+        else if(completed){playing=false;positionMs=durationMs;ticker?.cancel();releaseFocus()}
     }
 
     fun toggle(token: String, message: VolnaMessage) {
         if (NativeCalls.state.value.call != null) { onError("Аудиосообщения доступны после завершения звонка"); return }
         if (messageId == message.id && prepared) {
-            try { if (playing) { pauseMusic() } else { if(!requestMusicFocus())return;player?.start(); playing = true; startTicker() } }
+            try { if (playing) pauseMusic() else player?.let(::resume) }
             catch (problem: Exception) { fail(problem) }
-        } else if (messageId != message.id || !loading) open(token, message, 0, play = true)
+        } else if (messageId == message.id && loading) {
+            if (playWhenReady) stop() else playWhenReady = true
+        } else open(token, message, 0, play = true)
     }
     fun seek(token: String, message: VolnaMessage, milliseconds: Int) {
         if (NativeCalls.state.value.call != null) { onError("Аудиосообщения доступны после завершения звонка"); return }
         if (messageId == message.id && prepared) {
-            val position = milliseconds.coerceIn(0, durationMs)
-            try { player?.seekTo(position.toLong(), MediaPlayer.SEEK_CLOSEST); positionMs = position }
+            try { player?.let { seekPrepared(it, milliseconds) } }
             catch (problem: Exception) { fail(problem) }
-        } else if (messageId == message.id && loading) { pendingSeek = milliseconds; playWhenReady = false; positionMs = milliseconds }
+        } else if (messageId == message.id && loading) { pendingSeek = milliseconds; positionMs = milliseconds }
         else open(token, message, milliseconds, play = false)
     }
     fun changeSpeed() {
         val selectedSpeed=if(isMusic)musicSpeed else speed
         val next = when (selectedSpeed) { 1f -> 1.5f; 1.5f -> 2f; else -> 1f }
         try {
-            if (prepared) { player?.playbackParams = android.media.PlaybackParams().setPitch(1f).setSpeed(next); if (!playing) player?.pause() }
+            if (prepared && playing) {
+                player?.let { current ->
+                    sample(current)
+                    current.playbackParams = android.media.PlaybackParams().setPitch(1f).setSpeed(next)
+                }
+            }
             if(isMusic)musicSpeed=next else speed=next; prefs.edit().putFloat(if(isMusic)"music_speed" else "voice_speed", next).apply()
         } catch (problem: Exception) { onError(problem.message ?: "Не удалось изменить скорость") }
     }
@@ -266,33 +367,54 @@ internal class NativeVoicePlayback(context: Context, private val onError: (Strin
                     if (version != generation || player !== it) return@setOnPreparedListener
                     try {
                         prepared = true; loading = false; durationMs = it.duration.coerceAtLeast(0)
-                        positionMs = pendingSeek.coerceIn(0, durationMs)
-                        it.playbackParams = android.media.PlaybackParams().setPitch(1f).setSpeed(if(isMusic)musicSpeed else speed)
-                        it.seekTo(positionMs.toLong(), MediaPlayer.SEEK_CLOSEST)
-                        if (playWhenReady && requestMusicFocus()) { it.start(); playing = true; startTicker() } else it.pause()
+                        if (pendingSeek > 0) seekPrepared(it, pendingSeek)
+                        if (playWhenReady) resume(it)
                     } catch (problem: Exception) { fail(problem) }
                 }
-                next.setOnCompletionListener { if (version == generation && player === it) { if(isMusic){if(repeatMode=="one")open(musicToken,message,0,true) else nextMusic(completed=true)}else{playing = false; positionMs = 0; ticker?.cancel()} } }
+                next.setOnSeekCompleteListener {
+                    if (version == generation && player === it) {
+                        seekPending = false
+                        sampledAt = SystemClock.elapsedRealtime()
+                    }
+                }
+                next.setOnCompletionListener {
+                    if (version != generation || player !== it) return@setOnCompletionListener
+                    seekPending = false
+                    if (isMusic) {
+                        if (repeatMode == "one") open(musicToken, message, 0, true)
+                        else nextMusic(completed = true)
+                    } else {
+                        playing = false
+                        positionMs = 0
+                        ticker?.cancel()
+                        releaseFocus()
+                    }
+                }
                 next.setOnErrorListener { failed, _, _ -> if (version == generation && player === failed) fail(IllegalStateException("Не удалось воспроизвести аудио")); true }
                 next.prepareAsync()
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (problem: Exception) { if (version == generation) fail(problem) }
         }
     }
-    private fun startTicker() {
+    private fun startTicker(current: MediaPlayer) {
         ticker?.cancel()
-        ticker = scope.launch { while (isActive && playing) { positionMs = runCatching { player?.currentPosition ?: 0 }.getOrDefault(0); delay(100) } }
+        ticker = scope.launch {
+            while (isActive && playing && player === current) {
+                sample(current)
+                delay(if (isMusic) 100L else 160L)
+            }
+        }
     }
     private fun fail(problem: Exception) { stop(); onError(problem.message ?: "Не удалось открыть аудио") }
     fun stop(clearQueue: Boolean = true) {
-        musicFocus?.let{audioManager.abandonAudioFocusRequest(it)};musicFocus=null
+        releaseFocus()
         currentMessage=null;if(clearQueue){queue=emptyList();musicToken=""}
         generation++; load?.cancel(); load = null; ticker?.cancel(); ticker = null
         val old = player; player = null; prepared = false
-        old?.setOnPreparedListener(null); old?.setOnCompletionListener(null); old?.setOnErrorListener(null)
+        old?.setOnPreparedListener(null); old?.setOnCompletionListener(null); old?.setOnErrorListener(null); old?.setOnSeekCompleteListener(null)
         runCatching { old?.release() }
         playing = false; loading = false; messageId = 0; positionMs = 0; durationMs = 0
-        pendingSeek = 0; playWhenReady = false
+        pendingSeek = 0; playWhenReady = false; seekPending = false
     }
     fun close() { stop();runCatching{app.unregisterReceiver(noisyReceiver)}; scope.cancel() }
 }
@@ -304,49 +426,30 @@ internal fun NativeVoiceMessage(message: VolnaMessage, token: String, playback: 
     var showTranscript by remember(message.id,token) { mutableStateOf(false) }
     var requestedTranscript by remember(message.id,token) { mutableStateOf(false) }
     var localTranscript by remember(message.id,token) { mutableStateOf<String?>(null) }
-    LaunchedEffect(message.attachmentId, token) {
-        if (message.attachmentSize <= 5L * 1024 * 1024) try { metadata = NativeVoiceRepository.load(context, token, message) }
+    val selected = playback.messageId == message.id
+    val ready = selected && playback.durationMs > 0
+    LaunchedEffect(message.attachmentId, token, ready) {
+        if (metadata != null || !ready && message.attachmentSize > 5L * 1024 * 1024) return@LaunchedEffect
+        if (!ready) delay(150) // Skip recordings scrolled past during a fling.
+        try { metadata = NativeVoiceRepository.load(context, token, message) }
         catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { /* The play button can retry and show a useful error. */ }
+        catch (_: Exception) { /* Play can retry. Re-read metadata once the player is prepared. */ }
     }
     DisposableEffect(message.id,token) { onDispose { onTranscriptConsumed() } }
     LaunchedEffect(message.transcript) { if (requestedTranscript && !message.transcript.isNullOrBlank()) { localTranscript=message.transcript;showTranscript = true; requestedTranscript = false;onTranscriptConsumed() } }
-    val selected = playback.messageId == message.id
-    val duration = if (selected && playback.durationMs > 0) playback.durationMs else metadata?.durationMs ?: 0
-    val position = if (selected) playback.positionMs.coerceIn(0, duration.coerceAtLeast(0)) else 0
-    val progress = if (duration > 0) position.toFloat() / duration else 0f
-    val wave = metadata?.wave?.takeIf { it.isNotEmpty() } ?: List(48) { .12f }
+    val duration = if (ready) playback.durationMs else metadata?.durationMs ?: 0
+    val wave = metadata?.wave?.takeIf { it.isNotEmpty() } ?: emptyVoiceWave
     val accent = Accent
-    val seek: (Float) -> Unit = { fraction -> if (duration > 0) playback.seek(token, message, (fraction.coerceIn(0f, 1f) * duration).toInt()) }
     val waveColor = if (isMine) TextMain else accent
     Column(Modifier.fillMaxWidth()) {
         if (!message.attachmentName.orEmpty().startsWith("Голосовое-")) NativeText(message.attachmentName.orEmpty(), fontSize = 11.sp, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Row(Modifier.fillMaxWidth().heightIn(min = 50.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             IconButton(onClick = onPlay, modifier = Modifier.size(42.dp).clip(CircleShape).background(accent)) {
-                if (selected && playback.loading) CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                if (selected && playback.loading) CircularProgressIndicator(Modifier.size(20.dp).semantics { contentDescription = "Отменить загрузку аудио" }, color = Color.White, strokeWidth = 2.dp)
                 else Icon(if (selected && playback.playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, if (selected && playback.playing) "Пауза" else "Воспроизвести голосовое", tint = Color.White, modifier = Modifier.size(25.dp))
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Canvas(Modifier.fillMaxWidth().height(20.dp).semantics {
-                    contentDescription = "Перемотка голосового"
-                    progressBarRangeInfo = ProgressBarRangeInfo(progress, 0f..1f)
-                    setProgress { fraction -> if (duration <= 0) false else { seek(fraction); true } }
-                }.pointerInput(duration) { detectTapGestures { seek(it.x / size.width.coerceAtLeast(1)) } }
-                    .pointerInput(duration) { detectDragGestures(onDragStart = { seek(it.x / size.width.coerceAtLeast(1)) }) { change, _ -> change.consume(); seek(change.position.x / size.width.coerceAtLeast(1)) } }) {
-                    val bars = (size.width / 4.dp.toPx()).toInt().coerceIn(1, wave.size)
-                    val step = size.width / bars
-                    repeat(bars) { i ->
-                        val from = i * wave.size / bars
-                        val to = ((i + 1) * wave.size / bars).coerceAtLeast(from + 1)
-                        val peak = wave.subList(from, to.coerceAtMost(wave.size)).maxOrNull() ?: .07f
-                        val height = (peak * size.height).coerceAtLeast(3.dp.toPx())
-                        val x = step * (i + .5f)
-                        drawLine(waveColor.copy(alpha = if (position > 0 && (i + .5f) / bars <= progress) 1f else .4f), Offset(x, (size.height - height) / 2), Offset(x, (size.height + height) / 2), strokeWidth = 2.dp.toPx().coerceAtMost(step * .6f), cap = StrokeCap.Round)
-                    }
-                }
-                NativeText(if (duration > 0) if (selected && position > 0) "${voiceDuration(position)} / ${voiceDuration(duration)}" else voiceDuration(duration) else "—:—", color = Muted, fontSize = 11.sp, maxLines = 1)
-            }
-            if (selected) Box(Modifier.size(30.dp).clip(CircleShape).background(waveColor.copy(alpha = .1f)).clickable(onClickLabel = "Скорость воспроизведения", onClick = playback::changeSpeed), contentAlignment = Alignment.Center) {
+            NativeVoiceScrubber(message, token, playback, selected, duration, wave, waveColor, Modifier.weight(1f))
+            if (selected) Box(Modifier.size(36.dp).clip(CircleShape).background(waveColor.copy(alpha = .1f)).clickable(onClickLabel = "Скорость воспроизведения", onClick = playback::changeSpeed), contentAlignment = Alignment.Center) {
                 NativeText(if (playback.speed == 1.5f) "1.5×" else "${playback.speed.toInt()}×", color = waveColor, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             }
             if (message.attachmentName.orEmpty().startsWith("Голосовое-")) Box(Modifier.align(Alignment.Top).padding(top = 2.dp).width(36.dp).height(26.dp).clip(RoundedCornerShape(8.dp)).background(waveColor.copy(alpha = .16f)).semantics { contentDescription = "Расшифровать голосовое" }.clickable(enabled = !transcribing, onClickLabel = "Расшифровать голосовое") {
@@ -360,4 +463,94 @@ internal fun NativeVoiceMessage(message: VolnaMessage, token: String, playback: 
     }
 }
 
-private fun voiceDuration(milliseconds: Int) = "%02d:%02d".format(milliseconds / 60_000, milliseconds / 1000 % 60)
+private val emptyVoiceWave = List(48) { .12f }
+
+@Composable
+private fun NativeVoiceScrubber(
+    message: VolnaMessage, token: String, playback: NativeVoicePlayback, selected: Boolean,
+    duration: Int, wave: List<Float>, color: Color, modifier: Modifier
+) {
+    val preview = remember(message.id, duration) { mutableFloatStateOf(-1f) }
+    val frame = remember(message.id) { mutableIntStateOf(0) }
+    val animate = selected && playback.playing && LocalMotionEnabled.current && duration > 0
+    LaunchedEffect(animate, message.id) {
+        if (animate) while (isActive) withFrameNanos { frame.intValue = playback.displayedPosition() }
+    }
+    fun seek(fraction: Float) {
+        if (duration > 0) playback.seek(token, message, (fraction.coerceIn(0f, 1f) * duration).toInt())
+    }
+    fun position(): Int = when {
+        preview.floatValue >= 0f -> (preview.floatValue * duration).toInt()
+        selected -> playback.positionMs.coerceIn(0, duration)
+        else -> 0
+    }
+    // Changes to the animation invalidate only drawing. Recompose the time
+    // label at second boundaries, rather than the whole message on every tick.
+    val seconds by remember(message.id, duration, selected, playback) {
+        derivedStateOf { position() / 1000 }
+    }
+    val total = remember(duration) { if (duration > 0) nativeVoiceTime(duration) else "—:—" }
+    val elapsed = remember(seconds) { nativeVoiceTime(seconds * 1000) }
+    val dragging by remember(preview) { derivedStateOf { preview.floatValue >= 0f } }
+    Column(modifier) {
+        Spacer(Modifier.fillMaxWidth().height(32.dp)
+            .semantics {
+                contentDescription = "Перемотка голосового"
+                progressBarRangeInfo = if (duration > 0) ProgressBarRangeInfo(position().toFloat() / duration, 0f..1f)
+                    else ProgressBarRangeInfo.Indeterminate
+                if (duration > 0) setProgress { fraction ->
+                    if (!fraction.isFinite()) false else { seek(fraction); true }
+                }
+            }
+            .pointerInput(message.id, duration, token) {
+                if (duration > 0) detectTapGestures { seek(nativeVoiceFraction(it.x, size.width)) }
+            }
+            .pointerInput(message.id, duration, token) {
+                if (duration > 0) {
+                    try {
+                        detectHorizontalDragGestures(
+                            onDragStart = { preview.floatValue = nativeVoiceFraction(it.x, size.width) },
+                            onDragEnd = {
+                                if (preview.floatValue >= 0f) seek(preview.floatValue)
+                                preview.floatValue = -1f
+                            },
+                            onDragCancel = { preview.floatValue = -1f }
+                        ) { change, _ ->
+                            change.consume()
+                            preview.floatValue = nativeVoiceFraction(change.position.x, size.width)
+                        }
+                    } finally { preview.floatValue = -1f }
+                }
+            }
+            .drawWithCache {
+                val peaks = nativeVoicePeaks(wave, (size.width / 4.dp.toPx()).toInt())
+                val step = size.width / peaks.size
+                val stroke = Stroke(width = 2.4.dp.toPx().coerceAtMost(step * .65f), cap = StrokeCap.Round)
+                val center = size.height / 2
+                val shape = Path()
+                peaks.forEachIndexed { index, peak ->
+                    val x = step * (index + .5f)
+                    val half = (peak * 11.dp.toPx()).coerceAtLeast(.75.dp.toPx())
+                    shape.moveTo(x, center - half)
+                    shape.lineTo(x, center + half)
+                }
+                val unplayed = color.copy(alpha = .37f)
+                onDrawBehind {
+                    drawPath(shape, unplayed, style = stroke)
+                    val fraction = when {
+                        duration <= 0 -> 0f
+                        preview.floatValue >= 0f -> preview.floatValue
+                        animate -> frame.intValue.toFloat() / duration
+                        else -> position().toFloat() / duration
+                    }.coerceIn(0f, 1f)
+                    val x = size.width * fraction
+                    if (x > 0f) clipRect(right = x) { drawPath(shape, color, style = stroke) }
+                    if (preview.floatValue >= 0f || selected && fraction > 0f && fraction < 1f) {
+                        drawCircle(color, if (preview.floatValue >= 0f) 5.dp.toPx() else 2.5.dp.toPx(), Offset(x, center))
+                    }
+                }
+            })
+        NativeText(if (dragging || selected && (seconds > 0 || playback.playing && duration > 0)) "$elapsed / $total" else total,
+            color = Muted, fontSize = 11.sp, maxLines = 1)
+    }
+}

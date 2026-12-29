@@ -121,7 +121,6 @@ import androidx.compose.ui.text.AnnotatedString
 import android.widget.Toast
 import android.media.MediaRecorder
 import java.io.File
-import java.io.ByteArrayOutputStream
 import java.util.UUID
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -309,11 +308,14 @@ private fun VolnaNativeApp(authReturnUrl: String?, openChatId: Long?, openMessag
         pendingMessages = restored.first
         pendingFiles = restored.second
     }
+    var attachmentSending by remember { mutableStateOf(false) }
+    var mediaTransfer by remember(outbox) { mutableStateOf<NativeAttachmentTransfer?>(null) }
     // A server event or a history refresh may arrive after the original request lost its response.
-    LaunchedEffect(outbox, pendingMessages, pendingFiles, messages.toList()) {
+    LaunchedEffect(outbox, pendingMessages, pendingFiles, messages.toList(), attachmentSending) {
         val history = messages.toList()
         val confirmed = pendingMessages.filter { item -> history.any(item::confirmedBy) }
-        val completed = pendingFiles.filter { batch ->
+        // Do not remove the files while the active transfer is still copying the confirmed media.
+        val completed = if (attachmentSending) emptyList() else pendingFiles.filter { batch ->
             batch.files.indices.all { i -> history.any { message ->
                 message.chatId == batch.chatId && message.senderId == batch.account &&
                     message.clientId == "${batch.clientId}-$i" && message.id > 0
@@ -330,7 +332,6 @@ private fun VolnaNativeApp(authReturnUrl: String?, openChatId: Long?, openMessag
         catch (problem: Exception) { error = problem.message.orEmpty() }
     }
     var attachmentBatch by remember(outbox) { mutableStateOf<NativeAttachmentBatch?>(null) }
-    var attachmentSending by remember { mutableStateOf(false) }
     var attachmentJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var uploadProgress by remember { mutableStateOf(NativeUploadProgress()) }
     DisposableEffect(attachmentBatch?.clientId) {
@@ -462,8 +463,11 @@ private fun VolnaNativeApp(authReturnUrl: String?, openChatId: Long?, openMessag
         if (uris.isNotEmpty() && token.isNotBlank() && selectedChat?.id == chatId) scope.launch {
             busy = true; error = ""
             try {
-                val files = withContext(Dispatchers.IO) { selectedAttachments(context.contentResolver, uris) }.map { file ->
-                    if (pickedKind == "sticker") file.copy(name = "Стикер-${file.name}", mime = "image/webp") else file.copy(optimizePhoto = pickedKind != "file" && file.mime.startsWith("image/") && file.mime != "image/gif")
+                val kind = pickedKind
+                val files = withContext(Dispatchers.IO) {
+                    selectedAttachments(context.contentResolver, uris, photos = kind == "gallery" || kind == "camera")
+                }.map { file ->
+                    if (kind == "sticker") file.copy(name = "Стикер-${file.name}", mime = "image/webp") else file
                 }
                 if (me?.id != outboxAccount || selectedChat?.id != chatId) throw IllegalStateException("Чат изменился. Выберите вложения ещё раз.")
                 attachmentBatch = NativeAttachmentBatch(chatId, files, pickedCaption, pickedReply, pickedOnSent ?: {}, account = outboxAccount)
@@ -509,38 +513,24 @@ private fun VolnaNativeApp(authReturnUrl: String?, openChatId: Long?, openMessag
                 }
                 persisted = true
                 batch.onSent()
-                suspend fun upload(index: Int) {
-                    val file = localFiles[index]
-                    attachmentStatus = "Загрузка ${index + 1} из ${batch.files.size}"
-                    uploadProgress = NativeUploadProgress(index, total = file.size)
-                    val bytes = withContext(Dispatchers.IO) {
-                        if (file.optimizePhoto) profilePhoto(context, file.uri, 1600, 80)
-                        else readAttachment(context.contentResolver, file.uri)
-                    }
-                    val name = if (file.optimizePhoto) file.name.substringBeforeLast('.', file.name) + ".jpg" else file.name
-                    batch.uploads[index] = api.uploadTracked(session, name, if (file.optimizePhoto) "image/jpeg" else file.mime, bytes) { sent, total ->
-                        scope.launch {
-                            if (attachmentBatch === batch && attachmentSending && uploadProgress.index == index && !uploadProgress.committing) {
-                                uploadProgress = NativeUploadProgress(index, sent, total)
-                            }
-                        }
-                    }
-                    withContext(Dispatchers.IO) { NativeAttachmentOutbox.save(context, batch) }
+                val transfer = NativeAttachmentTransfer(context, batch, localFiles, session, api) {
+                    if (attachmentBatch === batch) uploadProgress = it
                 }
+                mediaTransfer = transfer
                 fun committing() {
                     attachmentStatus = "Отправляем…"
                     uploadProgress = uploadProgress.copy(committing = true)
                 }
-                localFiles.indices.forEach { index -> if (batch.uploads[index] == null) upload(index) }
+                transfer.upload(localFiles.indices.filterNot { it in batch.uploads })
                 val album = localFiles.size > 1 && localFiles.all { it.mime.startsWith("image/") || it.mime.startsWith("video/") }
                 val created = if (album) {
-                    nativeRetryExpiredUpload(refresh = { localFiles.indices.forEach { upload(it) } }) {
+                    nativeRetryExpiredUpload(refresh = { transfer.upload(localFiles.indices.toList()) }) {
                         committing()
                         val ids = localFiles.indices.map { batch.uploads.getValue(it) }
                         withContext(Dispatchers.IO) { api.sendAlbum(session, batch.chatId, ids, text, batch.replyId, batch.clientId) }
                     }
                 } else localFiles.indices.map { index ->
-                    nativeRetryExpiredUpload(refresh = { upload(index) }) {
+                    nativeRetryExpiredUpload(refresh = { transfer.upload(listOf(index)) }) {
                         committing()
                         withContext(Dispatchers.IO) {
                             api.send(session, batch.chatId, if (index == 0) text else "", batch.replyId,
@@ -551,6 +541,7 @@ private fun VolnaNativeApp(authReturnUrl: String?, openChatId: Long?, openMessag
                 check(created.size == localFiles.size && created.all { it.id > 0 && it.senderId == batch.account && it.chatId == batch.chatId }) {
                     "Сервер не подтвердил отправку вложений"
                 }
+                transfer.seedPhotos(created)
                 batch.voiceFile?.let { local -> created.forEach { message -> if (message.attachmentId != null) withContext(Dispatchers.IO) { runCatching { NativeVoiceRepository.seed(context, session, message, local) } } } }
                 if (token == session && selectedChat?.id == batch.chatId) {
                     if (earlierWindow) { earlierWindow = false; messages.clear() }
@@ -570,7 +561,7 @@ private fun VolnaNativeApp(authReturnUrl: String?, openChatId: Long?, openMessag
                         attachmentBatch = null
                     }
                 }
-            } finally { attachmentSending = false; busy = false; outboxRevision++ }
+            } finally { mediaTransfer = null; attachmentSending = false; busy = false; outboxRevision++ }
         }
     }
     val sendVoice: (File, Long?, () -> Unit) -> Unit = { file, replyId, onSent ->
@@ -600,6 +591,11 @@ private fun VolnaNativeApp(authReturnUrl: String?, openChatId: Long?, openMessag
     LaunchedEffect(token, selectedChat?.id) {
         MessagingService.events.collect { event ->
             if (event.account != me?.id || event.message.chatId != selectedChat?.id) return@collect
+            // The event may beat the POST response. Seed from confirmed outbox bytes
+            // before rendering the new row, so the thumbnail need not hit the network.
+            if (event.type == "message" && event.message.senderId == event.account) {
+                mediaTransfer?.seedPhotos(listOf(event.message))
+            }
             val position = messages.indexOfFirst { it.id == event.message.id }
             if (position >= 0) messages[position] = event.message
             else if (event.type == "message" && !earlierWindow) { messages.add(event.message); messages.sortBy { it.id }; while (messages.size > 1000) messages.removeAt(0) }
@@ -1020,7 +1016,7 @@ private fun VolnaNativeApp(authReturnUrl: String?, openChatId: Long?, openMessag
                         }
                     },
                     onPickFiles = { media, caption, replyId, onSent ->
-                        pickedChat = selectedChat?.id; pickedCaption = caption; pickedReply = replyId; pickedOnSent = onSent; pickedKind = "file"
+                        pickedChat = selectedChat?.id; pickedCaption = caption; pickedReply = replyId; pickedOnSent = onSent; pickedKind = if (media) "gallery" else "file"
                         if (media) mediaPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) else filePicker.launch("*/*")
                     },
                     onPickExtra = { kind, caption, replyId, onSent ->
@@ -1282,23 +1278,6 @@ private fun EmptyNote(text: String) {
 internal fun ErrorBanner(message: String, modifier: Modifier = Modifier) {
     NativeText(message, color = Color(0xFFFFB3B3), fontSize = 12.sp, lineHeight = 17.sp,
         modifier = modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color(0xFF442830)).padding(12.dp))
-}
-
-internal fun readAttachment(resolver: android.content.ContentResolver, uri: Uri): ByteArray {
-    val input = resolver.openInputStream(uri) ?: throw IllegalStateException("Не удалось прочитать файл")
-    input.use { stream ->
-        val output = ByteArrayOutputStream()
-        val buffer = ByteArray(8192)
-        var total = 0
-        while (true) {
-            val read = stream.read(buffer)
-            if (read < 0) break
-            total += read
-            if (total > 20 * 1024 * 1024) throw IllegalStateException("Максимальный размер файла — 20 МБ")
-            output.write(buffer, 0, read)
-        }
-        return output.toByteArray()
-    }
 }
 
 private fun clock(value: String): String = try {

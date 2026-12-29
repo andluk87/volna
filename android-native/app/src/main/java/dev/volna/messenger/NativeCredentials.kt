@@ -55,7 +55,10 @@ internal object NativeCredentials {
         val bytes = cipher.iv + cipher.doFinal(value.toByteArray(Charsets.UTF_8))
         check(prefs().edit().putString(session.user.id.toString(), Base64.encodeToString(bytes, Base64.NO_WRAP)).commit()) { "Не удалось сохранить защищённый сеанс" }
     }
-    @Synchronized fun access(id: Long): String = read(id)?.optString("access").orEmpty()
+    @Synchronized fun access(id: Long): String = read(id)?.optString("access").orEmpty().also {
+        // A restored session must not scan and decrypt every account for every thumbnail.
+        if (it.isNotBlank()) aliases[it] = id
+    }
     @Synchronized fun resolve(token: String): String = account(token)?.let { access(it) }?.ifBlank { token } ?: token
     @Synchronized fun refresh(token: String): String? = account(token)?.let { read(it)?.optString("refresh") }?.takeIf { it.isNotBlank() }
     @Synchronized internal fun accountId(token:String):Long = account(token)?:0L

@@ -225,13 +225,17 @@ class MessagingService : Service() {
             if (type in listOf("read", "delivered")) { signals.tryEmit(NativeSessionSignal(userId, type, event.optLong("chat_id"), 0)); return }
             if (type == "removed" || type == "history-cleared") {
                 val chatId = event.optLong("chat_id")
-                if (chatId > 0) runCatching { cache.saveMessages(userId, chatId, emptyList()) }
+                if (chatId > 0) {
+                    invalidateNativeMedia(this, userId, chatId)
+                    runCatching { cache.saveMessages(userId, chatId, emptyList()) }
+                }
             }
             if (type in listOf("profile","profile-posts","topics","community","removed","chats","history-cleared")) { if(type=="profile" && event.optLong("user_id")==userId) runCatching { val user=api.me(token);NativeAccounts.remember(this,user,token);cache.saveMe(user) };signals.tryEmit(NativeSessionSignal(userId,type,event.optLong("chat_id"),event.optLong("user_id"),event.optBoolean("deleted")));return }
             if (type !in listOf("message", "message-update")) return
             val message = event.optJSONObject("message") ?: return
             val chatId = message.optLong("chat_id")
             val parsed = api.parseMessage(message)
+            if (parsed.deleted) invalidateNativeMedia(this, userId, chatId, parsed.id)
             runCatching { val existing = cache.messages(userId, chatId); cache.saveMessages(userId, chatId, (existing.filter { it.id != parsed.id } + parsed).sortedBy { it.id }) }
             if (type == "message" && parsed.senderId != userId) streams[userId]?.receipts?.received(chatId, parsed.id)
             events.tryEmit(NativeMessagingEvent(userId, type, parsed))

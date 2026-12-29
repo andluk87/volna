@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -23,17 +24,28 @@ import coil.compose.AsyncImage
 import java.util.UUID
 
 internal data class NativeSelectedAttachment(val uri: Uri, val name: String, val mime: String, val optimizePhoto: Boolean = false, val size: Long = 0)
-internal class NativeAttachmentBatch(val chatId: Long, val files: List<NativeSelectedAttachment>, val initialCaption: String, val replyId: Long?, val onSent: () -> Unit,
+internal class NativeAttachmentBatch(val chatId: Long, files: List<NativeSelectedAttachment>, val initialCaption: String, val replyId: Long?, val onSent: () -> Unit,
     val clientId: String = UUID.randomUUID().toString().replace("-", ""), val voiceFile: java.io.File? = null, val account: Long = 0, val ownedDirectory: java.io.File? = null) {
+    var files = files
+        private set
+    fun sendOriginals() {
+        if (caption != null || uploads.isNotEmpty()) return
+        files = files.map { it.copy(optimizePhoto = false) }
+    }
     val uploads = mutableMapOf<Int, String>()
     var caption: String? = null
 }
 
-internal fun selectedAttachments(resolver: ContentResolver, uris: List<Uri>): List<NativeSelectedAttachment> {
+private val supportedPhotoTypes = setOf("image/jpeg", "image/jpg", "image/png", "image/webp", "image/heic", "image/heif", "image/avif", "image/apng")
+
+internal fun selectedAttachments(resolver: ContentResolver, uris: List<Uri>, photos: Boolean = false): List<NativeSelectedAttachment> {
     val selected = uris.distinct()
     require(selected.size in 1..10) { "Выберите не больше 10 вложений" }
     return selected.map { uri ->
         var name = "Вложение"
+        val mime = resolver.getType(uri) ?: "application/octet-stream"
+        val optimize = photos && mime in supportedPhotoTypes
+        val limit = if (optimize) nativePhotoInputLimit else nativeAttachmentLimit
         var byteSize = 0L
         resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
             if (cursor.moveToFirst()) {
@@ -41,16 +53,19 @@ internal fun selectedAttachments(resolver: ContentResolver, uris: List<Uri>): Li
                 if (column >= 0) name = cursor.getString(column).orEmpty().ifBlank { "Вложение" }
                 val size = cursor.getColumnIndex(OpenableColumns.SIZE)
                 if(size >= 0 && !cursor.isNull(size))byteSize=cursor.getLong(size).coerceAtLeast(0)
-                require(size < 0 || cursor.isNull(size) || cursor.getLong(size) <= 20L * 1024 * 1024) { "$name: максимальный размер — 20 МБ" }
+                require(byteSize <= limit) { "$name: максимальный размер — ${limit / (1024 * 1024)} МБ" }
             }
         }
-        NativeSelectedAttachment(uri, name, resolver.getType(uri) ?: "application/octet-stream", size = byteSize)
+        NativeSelectedAttachment(uri, name, mime, optimize, byteSize)
     }
 }
 
 @Composable
 internal fun NativeAttachmentComposer(batch: NativeAttachmentBatch, busy: Boolean, status: String, error: String, onDismiss: () -> Unit, onSend: (String) -> Unit) {
     var caption by remember(batch.clientId) { mutableStateOf(batch.initialCaption) }
+    var asFile by remember(batch.clientId) { mutableStateOf(false) }
+    val canChoose = batch.caption == null && batch.files.any { it.optimizePhoto }
+    val withinLimit = batch.files.none { it.size > nativeAttachmentLimit }
     AlertDialog(onDismissRequest = { if (!busy) onDismiss() }, title = { NativeText(if (batch.voiceFile != null) "Голосовое не отправлено" else if (batch.files.size == 1) "Отправить вложение" else "Отправить ${batch.files.size} вложений") }, text = {
         Column {
             if (batch.voiceFile != null) NativeText("Запись сохранена на устройстве. Повторите отправку, когда появится сеть.", color = Muted, fontSize = 13.sp)
@@ -62,12 +77,19 @@ internal fun NativeAttachmentComposer(batch: NativeAttachmentBatch, busy: Boolea
                     }
                 }
             }
+            if (canChoose && withinLimit) {
+                Row(Modifier.fillMaxWidth().toggleable(value = asFile, enabled = !busy, onValueChange = { asFile = it })
+                    .padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(asFile, onCheckedChange = null, enabled = !busy)
+                    NativeText("Отправить без сжатия", Modifier.padding(start = 8.dp), color = TextMain, fontSize = 14.sp)
+                }
+            } else if (canChoose) NativeText("Фото больше 20 МБ будут сжаты", color = Muted, fontSize = 12.sp)
             if (batch.voiceFile == null) NativeOutlinedTextField(caption, { caption = it.take(4000) }, label = { NativeText("Подпись (необязательно)") }, maxLines = 4,
                 enabled = !busy && batch.caption == null, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
             if (busy) NativeText(status.ifBlank { "Отправляем…" }, color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
             if (error.isNotBlank()) NativeText(error, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
         }
-    }, confirmButton = { TextButton(enabled = !busy, onClick = { onSend(caption.trim()) }) { if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else NativeText(if (error.isBlank()) "Отправить" else "Повторить") } },
+    }, confirmButton = { TextButton(enabled = !busy, onClick = { if (canChoose && asFile) batch.sendOriginals(); onSend(caption.trim()) }) { if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else NativeText(if (error.isBlank()) "Отправить" else "Повторить") } },
         dismissButton = { TextButton(onClick = onDismiss, enabled = !busy) { NativeText("Отмена") } })
 }
 

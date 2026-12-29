@@ -324,8 +324,14 @@ class NativeApi(baseUrl: String, requestTimeoutSeconds:Long=0) {
         }
     }
 
-    internal suspend fun uploadTracked(token: String, fileName: String, mime: String, bytes: ByteArray, progress: (Long,Long)->Unit): String = kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
-        val request=Request.Builder().url("$base/api/uploads").header("Authorization","Bearer $token").header("X-File-Name",java.net.URLEncoder.encode(fileName,"UTF-8").replace("+","%20")).header("Content-Type",mime).post(NativeUploadBody(bytes,mime.toMediaTypeOrNull(),progress)).build()
+    internal suspend fun uploadTracked(token: String, fileName: String, mime: String, bytes: ByteArray, progress: (Long,Long)->Unit): String =
+        uploadTracked(token, fileName, mime, NativeUploadBody(bytes, mime.toMediaTypeOrNull(), progress))
+
+    internal suspend fun uploadTracked(token: String, payload: NativeUploadPayload, progress: (Long,Long)->Unit): String =
+        uploadTracked(token, payload.name, payload.mime, NativeUploadBody(payload, payload.mime.toMediaTypeOrNull(), progress))
+
+    private suspend fun uploadTracked(token: String, fileName: String, mime: String, body: NativeUploadBody): String = kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
+        val request=Request.Builder().url("$base/api/uploads").header("Authorization","Bearer $token").header("X-File-Name",java.net.URLEncoder.encode(fileName,"UTF-8").replace("+","%20")).header("Content-Type",mime).post(body).build()
         val transfer=http.newCall(request)
         continuation.invokeOnCancellation { transfer.cancel() }
         transfer.enqueue(object: okhttp3.Callback {
@@ -375,20 +381,30 @@ class NativeApi(baseUrl: String, requestTimeoutSeconds:Long=0) {
     }
     internal suspend fun downloadMedia(token: String, message: VolnaMessage, destination: File): Unit = kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
         val id = message.attachmentId ?: run { continuation.resumeWith(Result.failure(IllegalStateException("Нет вложения"))); return@suspendCancellableCoroutine }
+        if (message.deleted || message.id <= 0 || !id.matches(Regex("[a-f0-9]{48}"))) {
+            continuation.resumeWith(Result.failure(IllegalArgumentException("Некорректное вложение")))
+            return@suspendCancellableCoroutine
+        }
         val call = http.newCall(Request.Builder().url(attachmentUrl(id) + "?message_id=${message.id}").header("Authorization", "Bearer $token").build())
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : okhttp3.Callback {
             override fun onFailure(call: okhttp3.Call, e: java.io.IOException) { if (continuation.isActive) continuation.resumeWith(Result.failure(e)) }
             override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
-                val partial = File(destination.parentFile, destination.name + ".part")
+                val partial = File(destination.parentFile, java.util.UUID.randomUUID().toString() + ".part")
                 try {
                     response.use {
                         if (!response.isSuccessful) throw NativeApiException(response.code, "Медиа недоступно (${response.code})")
                         val body = response.body ?: error("Пустое вложение")
                         require(body.contentLength() <= 20L*1024*1024) { "Вложение превышает 20 МБ" }
+                        val expected = message.attachmentSize
+                        require(expected <= 20L * 1024 * 1024 &&
+                            (expected <= 0 || body.contentLength() < 0 || body.contentLength() == expected)) {
+                            "Размер вложения не совпадает"
+                        }
                         destination.parentFile?.mkdirs(); var size = 0L
                         body.byteStream().use { input -> FileOutputStream(partial).use { output -> val buffer = ByteArray(32768); while (true) { if (!continuation.isActive) throw java.io.IOException("Загрузка отменена"); val n = input.read(buffer); if (n < 0) break; size += n; require(size <= 20L*1024*1024) { "Вложение превышает 20 МБ" }; output.write(buffer,0,n) }; output.fd.sync() } }
-                        check(size > 0 && partial.renameTo(destination)) { "Не удалось сохранить вложение" }
+                        check(size > 0 && (expected <= 0 || size == expected)) { "Вложение загружено не полностью" }
+                        check(continuation.isActive && partial.renameTo(destination)) { "Не удалось сохранить вложение" }
                     }
                     if (continuation.isActive) continuation.resumeWith(Result.success(Unit))
                 } catch (e: Exception) { partial.delete(); if (continuation.isActive) continuation.resumeWith(Result.failure(e)) }

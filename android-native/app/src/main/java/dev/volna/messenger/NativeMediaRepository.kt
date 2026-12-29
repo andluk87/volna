@@ -1,13 +1,8 @@
 package dev.volna.messenger
 
-import android.content.Context
 import androidx.compose.runtime.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import java.io.File
-import java.util.concurrent.ConcurrentHashMap
 
 internal data class NativeMediaPage(val items: List<VolnaMessage>, val before: String?, val after: String?, val hasBefore: Boolean, val hasAfter: Boolean)
 internal fun isTimelineMedia(m: VolnaMessage) = !m.deleted && m.expressionKind == null && (m.attachmentMime?.startsWith("image/") == true || m.attachmentMime?.startsWith("video/") == true)
@@ -55,21 +50,4 @@ internal class NativeMediaWindow(initial: VolnaMessage, seed: List<VolnaMessage>
     fun remove(id: Long) { val old = items.indexOfFirst { it.id == id }; removed.add(id); items = items.filter { it.id != id }; if (selected == id) selected = items.getOrNull(old.coerceAtMost(items.lastIndex))?.id ?: 0 }
     fun deny() { items = emptyList(); denied = true; error = "Медиа недоступно: доступ к истории изменился" }
 }
-internal fun nativeMediaFile(context: Context, token: String, message: VolnaMessage): File {
-    val name = message.attachmentName.orEmpty().replace(Regex("[\\\\/\\x00-\\x1f]"), "_").take(160).trim().trim('.').ifBlank { "Медиа" }
-    return File(context.cacheDir, "attachments/media/${NativeCredentials.accountId(token)}/${message.attachmentId}/$name")
-}
-private val mediaLocks = ConcurrentHashMap<String, Mutex>()
-internal suspend fun cachedNativeMedia(context: Context, token: String, message: VolnaMessage, api: NativeApi): File {
-    val target = nativeMediaFile(context, token, message)
-    return mediaLocks.getOrPut(target.path) { Mutex() }.withLock {
-        if (!target.isFile || target.length() == 0L || message.attachmentSize > 0 && target.length() != message.attachmentSize) api.downloadMedia(token, message, target)
-        withContext(Dispatchers.IO) {
-            target.setLastModified(System.currentTimeMillis())
-            val files = File(context.cacheDir, "attachments/media/${NativeCredentials.accountId(token)}").walkTopDown().filter { it.isFile && !it.name.endsWith(".part") }.toList()
-            var bytes = files.sumOf { it.length() }; for (old in files.sortedBy { it.lastModified() }) if (bytes > 100L*1024*1024 && old != target) { val length = old.length(); if (old.delete()) bytes -= length }
-        }; target
-    }
-}
-
 internal fun nativeMediaDate(value: String): String = try { java.time.Instant.parse(value).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm",java.util.Locale("ru"))) }catch(_:Exception){value}

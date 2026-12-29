@@ -3,12 +3,12 @@ package dev.volna.messenger
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
-import android.media.AudioManager
 import android.media.MediaRecorder
 import android.os.Build
 import android.os.SystemClock
 import androidx.compose.foundation.Canvas
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -51,7 +51,8 @@ internal class NativeRecorder(private val context: Context, private val scope: C
     var recording by mutableStateOf(false); private set
     var locked by mutableStateOf(false); private set
     var seconds by mutableStateOf(0); private set
-    var wave by mutableStateOf(List(28) { .08f }); private set
+    var wave by mutableStateOf(List(29) { .08f }); private set
+    var samples by mutableIntStateOf(0); private set
     private var recorder: MediaRecorder? = null
     private var file: File? = null
     private var timer: Job? = null
@@ -67,12 +68,12 @@ internal class NativeRecorder(private val context: Context, private val scope: C
             output.parentFile?.mkdirs()
             file = output
             next = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(context) else MediaRecorder()
-            val manager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
             next.setAudioSource(MediaRecorder.AudioSource.MIC)
             next.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
             next.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
             next.setAudioEncodingBitRate(128_000); next.setAudioSamplingRate(48_000); next.setAudioChannels(1)
             next.setOutputFile(output.absolutePath); next.prepare(); next.start()
+            samples = 0; wave = List(29) { .08f }
             file = output; recorder = next; seconds = 0; recording = true; locked = lock
             val started = SystemClock.elapsedRealtime()
             timer = scope.launch {
@@ -80,6 +81,7 @@ internal class NativeRecorder(private val context: Context, private val scope: C
                     seconds = ((SystemClock.elapsedRealtime() - started) / 1000).toInt()
                     val peak = runCatching { recorder?.maxAmplitude ?: 0 }.getOrDefault(0) / 32767f
                     wave = wave.drop(1) + (kotlin.math.sqrt(peak) * 1.6f).coerceIn(.08f, 1f)
+                    samples++
                     if (seconds >= 300) { finish(); break }
                     delay(100)
                 }
@@ -110,9 +112,8 @@ internal fun NativeRecordButton(recorder: NativeRecorder, enabled: Boolean, requ
     val askPermission by rememberUpdatedState(requestPermission)
     val pulse = if (recorder.recording && LocalMotionEnabled.current) {
         val transition = rememberInfiniteTransition(label = "recording-pulse")
-        val value by transition.animateFloat(0f, 1f, infiniteRepeatable(tween(1200), RepeatMode.Restart), label = "microphone-size")
-        value
-    } else 0f
+        transition.animateFloat(0f, 1f, infiniteRepeatable(tween(1200), RepeatMode.Restart), label = "microphone-size")
+    } else null
     val label = if (recorder.recording) "Отправить голосовое сообщение" else "Записать голосовое. Удерживайте для записи, смахните влево для отмены или вверх для фиксации. Нажатие включает запись до следующего нажатия."
     fun tap(): Boolean {
         if (!enabledNow) return false
@@ -151,33 +152,60 @@ internal fun NativeRecordButton(recorder: NativeRecorder, enabled: Boolean, requ
     }, contentAlignment = Alignment.Center) {
         if (recorder.recording && LocalMotionEnabled.current) Canvas(Modifier.fillMaxSize()) {
             repeat(2) { index ->
-                val phase = (pulse + index * .5f) % 1f
+                val phase = ((pulse?.value ?: 0f) + index * .5f) % 1f
                 drawCircle(Color(0xFFE35D6A).copy(alpha = (1f - phase) * .55f), radius = (19.dp.toPx() + phase * 4.dp.toPx()), style = Stroke(1.5.dp.toPx()))
             }
         }
-        Box(Modifier.size(38.dp).clip(CircleShape).background(if (recorder.recording) Color(0xFFE35D6A) else accent), contentAlignment = Alignment.Center) { Icon(if (recorder.recording && recorder.locked) Icons.Outlined.Send else Icons.Outlined.Mic, null, tint = iconColor, modifier = Modifier.graphicsLayer { val scale = 1f + kotlin.math.sin(pulse * kotlin.math.PI).toFloat() * .18f; scaleX = scale; scaleY = scale }) } }
+        Box(Modifier.size(38.dp).clip(CircleShape).background(if (recorder.recording) Color(0xFFE35D6A) else accent), contentAlignment = Alignment.Center) { Icon(if (recorder.recording && recorder.locked) Icons.Outlined.Send else Icons.Outlined.Mic, null, tint = iconColor, modifier = Modifier.graphicsLayer { val scale = 1f + kotlin.math.sin((pulse?.value ?: 0f) * kotlin.math.PI).toFloat() * .18f; scaleX = scale; scaleY = scale }) } }
+}
+
+@Composable
+internal fun NativeRecordingWave(recorder: NativeRecorder, modifier: Modifier = Modifier) {
+    // Animate the shift of the whole meter with one clock. Read the clock
+    // inside Canvas, so display frames never recompose the composer.
+    val sample = recorder.samples.toFloat()
+    val shift = if (LocalMotionEnabled.current) animateFloatAsState(
+        sample, tween(100, easing = LinearEasing), label = "recording-shift"
+    ) else null
+    NativeWaveMeter(recorder.wave, modifier) { (sample - (shift?.value ?: sample)).coerceIn(0f, 1f) }
 }
 
 @Composable
 internal fun NativeRecordingWave(wave: List<Float>, modifier: Modifier = Modifier) {
+    NativeWaveMeter(wave, modifier, null)
+}
+
+@Composable
+private fun NativeWaveMeter(levels: List<Float>, modifier: Modifier, previousWeight: (() -> Float)?) {
     val color = Color(0xFFE35D6A)
-    val motion = LocalMotionEnabled.current
-    val levels = wave.map { if (motion) animateFloatAsState(it, tween(100), label = "recording-level").value else it }
+    val outline = remember { Path() }
     Canvas(modifier.height(30.dp)) {
-        val step = size.width / wave.size.coerceAtLeast(1)
-        if (levels.isNotEmpty()) {
-            val outline = Path().apply {
-                levels.forEachIndexed { i, peak ->
-                    val x = (i + .5f) * step
-                    val y = size.height / 2 - (peak * size.height * .45f).coerceAtLeast(1.5.dp.toPx())
-                    if (i == 0) moveTo(x, y) else lineTo(x, y)
-                }
-                levels.indices.reversed().forEach { i -> lineTo((i + .5f) * step, size.height / 2 + (levels[i] * size.height * .45f).coerceAtLeast(1.5.dp.toPx())) }
-                close()
-            }
-            drawPath(outline, color.copy(alpha = .18f))
+        val count = if (previousWeight != null) levels.size - 1 else levels.size
+        if (count <= 0) return@Canvas
+        val step = size.width / count
+        val previous = previousWeight?.invoke() ?: 0f
+        fun level(i: Int) = if (previousWeight == null) levels[i]
+            else levels[i] * previous + levels[i + 1] * (1f - previous)
+        val middle = size.height / 2
+        val minimum = 1.5.dp.toPx()
+        outline.reset()
+        for (i in 0 until count) {
+            val x = (i + .5f) * step
+            val y = middle - (level(i) * size.height * .45f).coerceAtLeast(minimum)
+            if (i == 0) outline.moveTo(x, y) else outline.lineTo(x, y)
         }
-        levels.forEachIndexed { i, peak -> val height = (peak * size.height).coerceAtLeast(3.dp.toPx()); val x = (i + .5f) * step; drawLine(lerp(color, Color.White, peak * .35f), Offset(x, (size.height - height) / 2), Offset(x, (size.height + height) / 2), strokeWidth = 3.dp.toPx(), cap = StrokeCap.Round) }
+        for (i in count - 1 downTo 0) {
+            outline.lineTo((i + .5f) * step, middle + (level(i) * size.height * .45f).coerceAtLeast(minimum))
+        }
+        outline.close()
+        drawPath(outline, color.copy(alpha = .18f))
+        for (i in 0 until count) {
+            val peak = level(i)
+            val half = (peak * middle).coerceAtLeast(minimum)
+            val x = (i + .5f) * step
+            drawLine(lerp(color, Color.White, peak * .35f), Offset(x, middle - half), Offset(x, middle + half),
+                strokeWidth = 3.dp.toPx().coerceAtMost(step * .8f), cap = StrokeCap.Round)
+        }
     }
 }
 
@@ -186,8 +214,7 @@ internal fun NativeRecordingIndicator() {
     val motion = LocalMotionEnabled.current
     val opacity = if (motion) {
         val transition = rememberInfiniteTransition(label = "recording-indicator")
-        val value by transition.animateFloat(.35f, 1f, infiniteRepeatable(tween(550), RepeatMode.Reverse), label = "recording-dot")
-        value
-    } else 1f
-    Box(Modifier.padding(end = 5.dp).size(7.dp).graphicsLayer { alpha = opacity }.clip(CircleShape).background(Color(0xFFE35D6A)))
+        transition.animateFloat(.35f, 1f, infiniteRepeatable(tween(550), RepeatMode.Reverse), label = "recording-dot")
+    } else null
+    Box(Modifier.padding(end = 5.dp).size(7.dp).graphicsLayer { alpha = opacity?.value ?: 1f }.clip(CircleShape).background(Color(0xFFE35D6A)))
 }

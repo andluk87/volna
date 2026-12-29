@@ -215,12 +215,18 @@ internal fun ChatRoomScreen(
             if (id != null && id > 0 && firstScroll) topicPositions.edit().putLong("message:${chat.id}",id).apply()
         }
     }
+    NativeHistoryPrefetch(listState, token, api, currentGroups, offset, firstScroll && readVisible && !searchOpen && !showPins)
     val reportVisible by rememberUpdatedState(onVisibleMessage)
     val lifecycle = (context as? LifecycleOwner)?.lifecycle
     LaunchedEffect(chat.id, listState, readVisible, lifecycle, focusMessageId, searchOpen, showPins) {
         if (!readVisible || focusMessageId != null || searchOpen || showPins) return@LaunchedEffect
         suspend fun report() {
-            snapshotFlow { val index = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1; currentGroups.take((index - currentOffset + 1).coerceAtLeast(0)).lastOrNull { it.messages.isNotEmpty() }?.messages?.lastOrNull()?.id }.distinctUntilChanged().debounce(400).collect { id ->
+            snapshotFlow {
+                val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                var index = minOf(last - currentOffset, currentGroups.lastIndex)
+                while (index >= 0 && currentGroups[index].messages.isEmpty()) index--
+                currentGroups.getOrNull(index)?.messages?.lastOrNull()?.id
+            }.distinctUntilChanged().debounce(400).collect { id ->
                 if (!searchOpen && !showPins && MainActivity.isVisible) id?.takeIf { it > 0 }?.let(reportVisible)
             }
         }
@@ -304,7 +310,13 @@ internal fun ChatRoomScreen(
             if (timeline.isEmpty() && uploadKey == null) Column(Modifier.fillMaxWidth().align(Alignment.Center)) { NativeEmptyState(Icons.Outlined.ChatBubbleOutline, if (searchQuery.isNotBlank()) "Ничего не найдено" else if (showPins) "Нет закреплённых сообщений" else "Начните разговор") }
             LazyColumn(state = listState, modifier = Modifier.fillMaxSize().graphicsLayer { alpha = if (firstScroll || timeline.isEmpty()) 1f else 0f }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy((LocalNativeAppearance.current.spacing - 2).coerceAtLeast(1).dp)) {
                 if (historyButton) item(key = "history") { TextButton(onClick = { if (moreHistory) onLoadOlder() else callPages++ }, enabled = !loadingHistory, modifier = Modifier.fillMaxWidth()) { if (loadingHistory) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else NativeText(if (moreHistory) "Более ранние сообщения" else "Более ранние звонки", fontSize = 12.sp) } }
-                itemsIndexed(timeline, key = { _, entry -> "${chat.id}-${entry.key}" }) { index, entry ->
+                itemsIndexed(timeline, key = { _, entry -> "${chat.id}-${entry.key}" }, contentType = { _, item ->
+                    when {
+                        item.call != null -> "call"
+                        item.messages.size > 1 -> "album"
+                        else -> item.messages.firstOrNull()?.attachmentMime?.substringBefore('/') ?: "text"
+                    }
+                }) { index, entry ->
                     val group = entry.messages
                     val previousEntry = timeline.getOrNull(index - 1)
                     if (nativeDay(entry.createdIso) != previousEntry?.let { nativeDay(it.createdIso) }) Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) { NativeText(nativeDay(entry.createdIso), Modifier.clip(CircleShape).background(Panel.copy(alpha = .64f)).padding(horizontal = 12.dp, vertical = 5.dp), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TextMain) }
@@ -325,8 +337,10 @@ internal fun ChatRoomScreen(
                 }
                 if(uploadKey != null && !searchOpen && !showPins)item(key="upload-$uploadKey"){ uploadContent() }
             }
-            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            if (timeline.isNotEmpty() && (earlierWindow || lastVisible < timeline.lastIndex + offset - 1)) SmallFloatingActionButton(onClick = { if (earlierWindow) onNewest() else jumpBottom() }, modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp), containerColor = Panel, contentColor = Accent) { BadgedBox(badge = { if (newMessages > 0) Badge { NativeText(newMessages.toString()) } }) { Icon(Icons.Outlined.KeyboardArrowDown, "К новым сообщениям") } }
+            val awayFromBottom by remember(listState, timeline.size, offset) {
+                derivedStateOf { (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) < timeline.lastIndex + offset - 1 }
+            }
+            if (timeline.isNotEmpty() && (earlierWindow || awayFromBottom)) SmallFloatingActionButton(onClick = { if (earlierWindow) onNewest() else jumpBottom() }, modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp), containerColor = Panel, contentColor = Accent) { BadgedBox(badge = { if (newMessages > 0) Badge { NativeText(newMessages.toString()) } }) { Icon(Icons.Outlined.KeyboardArrowDown, "К новым сообщениям") } }
         }
         pendingContent()
         if (replyTo != null || editTarget != null) Row(Modifier.fillMaxWidth().background(Panel).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -344,7 +358,7 @@ internal fun ChatRoomScreen(
             if (recorder.recording) {
                 IconButton(onClick = recorder::cancel) { Icon(Icons.Outlined.DeleteOutline, "Отменить запись", tint = MaterialTheme.colorScheme.error) }
                 Column(Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 3.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) { NativeRecordingIndicator(); NativeText("${recorder.seconds / 60}:${(recorder.seconds % 60).toString().padStart(2, '0')}", color = MaterialTheme.colorScheme.error, fontSize = 12.sp); NativeRecordingWave(recorder.wave, Modifier.weight(1f).padding(start = 8.dp)) }
+                    Row(verticalAlignment = Alignment.CenterVertically) { NativeRecordingIndicator(); NativeText("${recorder.seconds / 60}:${(recorder.seconds % 60).toString().padStart(2, '0')}", color = MaterialTheme.colorScheme.error, fontSize = 12.sp); NativeRecordingWave(recorder, Modifier.weight(1f).padding(start = 8.dp)) }
                     NativeText(if (recorder.locked) "Запись закреплена · нажмите для отправки" else "← отмена · ↑ закрепить", color = Muted, fontSize = 10.sp, maxLines = 1)
                 }
             } else {
@@ -474,7 +488,7 @@ internal fun MessageBubble(message: VolnaMessage, group: List<VolnaMessage>, isM
                     message.attachmentMime?.startsWith("image/") == true || message.attachmentMime?.startsWith("video/") == true -> Box(Modifier.fillMaxWidth().testTag("message-media-${message.id}")) {
                         AttachmentThumbnail(message, token, { if (selectionMode) onSelect(message) else onOpenAttachment(message) },
                             if (sticker) Modifier.fillMaxWidth().height(140.dp) else Modifier.fillMaxWidth().aspectRatio(4f / 3f),
-                            onLongPress = { if (selectionMode) onSelect(message) else { targetId = message.id; menu = true } }, seamless = visualMedia)
+                            onLongPress = { if (selectionMode) onSelect(message) else { targetId = message.id; menu = true } }, seamless = visualMedia, cropPhoto = false)
                         if (overlayStamp) Box(Modifier.align(Alignment.BottomEnd).padding(6.dp)) { MediaStamp() }
                     }
                     nativeIsMusic(message) -> NativeMusicMessage(message,voicePlayback){ if(selectionMode)onSelect(message) else onPlayAudio(message) }

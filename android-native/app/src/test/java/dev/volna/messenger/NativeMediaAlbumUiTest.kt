@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -51,7 +52,7 @@ class NativeMediaAlbumUiTest {
         activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()
         val context = activity.get()
         previous = Coil.imageLoader(context)
-        loader = ImageLoader.Builder(context).memoryCache(null).diskCache(null).components {
+        loader = ImageLoader.Builder(context).allowHardware(false).memoryCache(null).diskCache(null).components {
             add(object : Interceptor {
                 override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
                     val path = chain.request.data.toString()
@@ -93,6 +94,60 @@ class NativeMediaAlbumUiTest {
         val file = File("build/reports/media-album/$name.png").apply { parentFile!!.mkdirs() }
         file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }; bitmap.recycle()
     } }
+    @Test fun cachedHistoryDisplaysPortraitAndLandscapeWithoutCroppingOrNetwork() {
+        val context = activity.get()
+        NativeCredentials.initialize(context)
+        val token = "local-history"
+        val rows = photos.take(2).mapIndexed { index, photo ->
+            val message = photo.copy(chatId = 123, albumId = null, attachmentName = "view-$index.png", attachmentMime = "image/png")
+            val file = nativeMediaFile(context, token, message)
+            file.parentFile!!.mkdirs()
+            val picture = if (index == 0) Bitmap.createBitmap(480, 960, Bitmap.Config.ARGB_8888)
+                else Bitmap.createBitmap(960, 480, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(picture)
+            canvas.drawColor(0xFF2F76BC.toInt())
+            val paint = Paint().apply { color = 0xFFFFB648.toInt() }
+            canvas.drawRect(0f, 0f, picture.width.toFloat(), picture.height / 5f, paint)
+            paint.color = 0xFF35B79B.toInt()
+            canvas.drawRect(0f, picture.height * .8f, picture.width.toFloat(), picture.height.toFloat(), paint)
+            file.outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            picture.recycle()
+            message
+        }
+        compose.runOnUiThread {
+            context.setContent { VolnaTheme(NativeAppearance(theme = "dark")) {
+                androidx.compose.foundation.layout.Column(Modifier.width(360.dp).background(Ink)) {
+                    rows.forEach { row ->
+                        AttachmentThumbnail(row, token, { opened.add(row.id) },
+                            Modifier.width(320.dp).height(240.dp), cropPhoto = false)
+                    }
+                }
+            } }
+        }
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithContentDescription("view-1.png", useUnmergedTree = true)
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.waitUntil(10_000) {
+            // The async Coil result posts to the paused Android main looper.
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            var visible = false
+            compose.runOnUiThread {
+                val view = context.findViewById<android.view.ViewGroup>(android.R.id.content).getChildAt(0)
+                val image = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+                view.draw(Canvas(image))
+                visible = listOf(20, 294).all { y -> image.getPixel(160, y) == 0xFFFFB648.toInt() } &&
+                    listOf(220, 424).all { y -> image.getPixel(160, y) == 0xFF35B79B.toInt() }
+                image.recycle()
+            }
+            visible
+        }
+        assertTrue(loaded.isEmpty())
+        compose.onNodeWithContentDescription("view-0.png", useUnmergedTree = true).performTouchInput { click() }
+        compose.runOnIdle { assertEquals(listOf(10L), opened) }
+        screenshot("cached-history-fit")
+    }
+
     @Test fun fourPhotosUseHeroAndThreeThumbnailsWithOneOverlaidStamp() {
         content()
         val hero = compose.onNodeWithTag("album-item-10", true).getUnclippedBoundsInRoot()

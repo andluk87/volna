@@ -34,6 +34,7 @@ internal object NativeAttachmentOutbox {
         try {
             val files = batch.files.mapIndexed { index, file ->
                 val output = File(folder, index.toString())
+                val limit = if (file.optimizePhoto) nativePhotoInputLimit else nativeAttachmentLimit
                 context.contentResolver.openInputStream(file.uri)?.use { source ->
                     output.outputStream().use { dest ->
                         val buffer = ByteArray(64 * 1024)
@@ -43,7 +44,7 @@ internal object NativeAttachmentOutbox {
                             val n = source.read(buffer)
                             if (n < 0) break
                             count += n
-                            require(count <= 20 * 1024 * 1024) { "Максимальный размер файла — 20 МБ" }
+                            require(count <= limit) { "Максимальный размер файла — ${limit / (1024 * 1024)} МБ" }
                             dest.write(buffer, 0, n)
                         }
                         require(count > 0) { "Файл пуст" }
