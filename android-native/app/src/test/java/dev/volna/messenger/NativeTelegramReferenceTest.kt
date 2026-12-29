@@ -79,7 +79,10 @@ class NativeTelegramReferenceTest {
   }
  }
  private var frame=0
- private fun shot(name:String){compose.waitForIdle();compose.runOnUiThread{
+ private fun shot(name:String){
+  compose.waitForIdle()
+  compose.onNodeWithText("Уведомления и звонки").assertDoesNotExist()
+  compose.runOnUiThread{
   val base=activity.get().window.decorView;val bitmap=Bitmap.createBitmap(base.width,base.height,Bitmap.Config.ARGB_8888);val canvas=Canvas(bitmap);base.draw(canvas)
   org.robolectric.shadows.ShadowDialog.getShownDialogs().filter{it.isShowing}.forEach{dialog->dialog.window?.decorView?.let{view->val xy=IntArray(2);view.getLocationOnScreen(xy);canvas.save();canvas.translate(xy[0].toFloat(),xy[1].toFloat());view.draw(canvas);canvas.restore()}}
   val size=if(base.width<400)"360" else "412";val file=File("build/reports/reference86/$size/${frame++.toString().padStart(2,'0')}-$name.png");file.parentFile!!.mkdirs();file.outputStream().use{bitmap.compress(Bitmap.CompressFormat.PNG,100,it)};bitmap.recycle()
@@ -113,7 +116,13 @@ class NativeTelegramReferenceTest {
 
  private fun scenario(){
   showChats()
-  compose.waitForIdle();if(compose.onAllNodesWithText("Готово").fetchSemanticsNodes().isNotEmpty()){compose.onNodeWithText("Готово").performClick();compose.waitForIdle()}
+  // The startup permission dialog is opened by a LaunchedEffect on the next frame.
+  compose.waitForIdle()
+  compose.mainClock.advanceTimeByFrame()
+  if(compose.onAllNodesWithText("Готово").fetchSemanticsNodes().isNotEmpty()){
+   compose.onNodeWithText("Готово").performClick()
+   compose.waitForIdle()
+  }
   shot("chats");compose.onNodeWithText("Контакт 4",useUnmergedTree=true).assertIsDisplayed()
   compose.onNodeWithTag("chat-folder-list-all").performScrollToKey(20L)
   compose.mainClock.advanceTimeByFrame()
