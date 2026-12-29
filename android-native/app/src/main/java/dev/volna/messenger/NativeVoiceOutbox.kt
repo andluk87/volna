@@ -20,10 +20,10 @@ internal object NativeVoiceOutbox {
         temporary.writeText(value.toString())
         check(temporary.renameTo(target)) { "Не удалось сохранить запись для повторной отправки" }
     }
-    fun load(context: Context, account: Long): NativeAttachmentBatch? {
-        if (account <= 0) return null
+    fun list(context: Context, account: Long): List<NativeAttachmentBatch> {
+        if (account <= 0) return emptyList()
         val directory = File(context.filesDir, "voice-drafts")
-        return directory.listFiles().orEmpty().filter { it.name.endsWith(".m4a.json") }.sortedByDescending { it.lastModified() }.firstNotNullOfOrNull { metadata ->
+        return directory.listFiles().orEmpty().filter { it.name.endsWith(".m4a.json") }.sortedBy { it.lastModified() }.mapNotNull { metadata ->
             runCatching {
                 val row = JSONObject(metadata.readText())
                 if (row.getLong("account") != account) return@runCatching null

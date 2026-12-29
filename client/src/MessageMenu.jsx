@@ -2,9 +2,11 @@ import {quoteFromSelection} from './reply-selection.mjs';
 import React,{useCallback,useId,useLayoutEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {Icon} from './ui';
-import EmojiPicker from './EmojiPicker';
+
 import {fitMessagePopup} from './message-popup.mjs';
 import './message-popup.css';
+import deferredPanel from './deferredPanel';
+const EmojiPicker=deferredPanel(()=>import('./EmojiPicker'));
 
 export default function MessageMenu({message,quickReactions,allowedReactions=null,meId,canSend,canManage,canDelete,onReact,onSelect,onCopy,onReply,onQuote,onForward,onSave,onPin,onEdit,onDelete}){
  const [selectedQuote,setSelectedQuote]=useState(null),capturedQuote=useRef(null);
@@ -17,7 +19,7 @@ export default function MessageMenu({message,quickReactions,allowedReactions=nul
   capturedQuote.current=fragment;
  };
  const show=useCallback(details=>{
-  for(const other of document.querySelectorAll('.message-actions[open]'))if(other!==details)other.open=false;
+  for(const other of document.querySelectorAll('.message-actions[open]'))if(other!==details)other.removeAttribute('open');
   const fragment=quoteFromSelection(details.closest('[data-message-id]')?.querySelector('.message-text'),message.text||'',window.getSelection());
   if(fragment)capturedQuote.current=fragment;setSelectedQuote(capturedQuote.current);
   const anchor=details.getBoundingClientRect(),x=Number(details.dataset.menuX),y=Number(details.dataset.menuY);

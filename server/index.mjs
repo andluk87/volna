@@ -84,7 +84,11 @@ export function createApp({ pushSender, callLogOptions={}, callDebugOptions={}, 
   const publish = (users, event) => {
     for (const id of users) for (const res of streams.get(id) || []) {
       let visible=event;
-      if(event.message){const hidden=db.prepare('SELECT hidden_before FROM chat_visibility WHERE user_id=? AND chat_id=?').get(id,event.message.chat_id)?.hidden_before||0;if(event.message.id<=hidden)continue;if(event.message.reply?.id<=hidden)visible={...event,message:{...event.message,reply:null,reply_to:null}};}
+      if(event.message){
+        const message=handleMessaging.forViewer(event.message,id);
+        if(!message)continue;
+        visible={...event,message};
+      }
       if (!res.write(`data: ${JSON.stringify(contactService?.personalize(id,visible)||visible)}\n\n`)) res.end();
     }
   };
@@ -95,7 +99,17 @@ export function createApp({ pushSender, callLogOptions={}, callDebugOptions={}, 
   const json = (res, status, data) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(contactService?.personalize(res.volnaViewer,data)||data)); };
   const body = async req => {
     if(req.volnaParsedBody){const data=req.volnaParsedBody;delete req.volnaParsedBody;return data;}
-    let raw = ''; for await (const chunk of req) { raw += chunk; if (Buffer.byteLength(raw) > (req.url?.split('?')[0]?.startsWith('/api/me/appearance/')?12582912:req.url?.split('?')[0]==='/api/folders'?262144:req.url?.split('?')[0]==='/api/contacts/sync'?65536:20000)) throw fail(413, 'Слишком большой запрос'); }
+    const path=req.url?.split('?')[0];
+    const maxBytes=path?.startsWith('/api/me/appearance/')?12582912:path==='/api/folders'?262144:path==='/api/contacts/sync'?65536:20000;
+    const chunks=[];
+    let bytes=0;
+    for await(const chunk of req){
+      bytes+=chunk.length;
+      if(bytes>maxBytes)throw fail(413,'Слишком большой запрос');
+      chunks.push(chunk);
+    }
+    // A chunk may end in the middle of a UTF-8 character.
+    const raw=Buffer.concat(chunks,bytes).toString('utf8');
     try { const value = JSON.parse(raw || '{}'); if (!value || Array.isArray(value) || typeof value !== 'object') throw Error(); return value; } catch { throw fail(400, 'Некорректный JSON'); }
   };
   const limit = (key, max) => {

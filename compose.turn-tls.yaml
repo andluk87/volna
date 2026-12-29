@@ -21,7 +21,7 @@ services:
       - --realm=${TURN_TLS_HOST:?Set certificate hostname}
       - --cert=/certs/fullchain.pem
       - --pkey=/certs/privkey.pem
-      - --no-dtls
+      # coturn 4.18 disables DTLS by default and rejects the old disable flag.
       - --use-auth-secret
       - --static-auth-secret=${TURN_SECRET:?Set shared TURN secret}
       - --fingerprint

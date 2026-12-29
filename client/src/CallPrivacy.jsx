@@ -1,6 +1,6 @@
 import React,{useEffect,useState} from 'react';
 import {request} from './api';
-export default function CallPrivacy({token,peerId}){
+export default function CallPrivacy({token,peerId=undefined}){
  const [policy,setPolicy]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[retry,setRetry]=useState(0),[relay,setRelay]=useState(false);
  useEffect(()=>{if(!token)return;const controller=new AbortController();setPolicy(null);Promise.all([request('/calls/privacy',token,undefined,controller.signal),request('/calls/config',token,undefined,controller.signal)]).then(([p,c])=>{setPolicy(p);setRelay(c.relayConfigured);setError('');}).catch(e=>{if(e.name!=='AbortError')setError(e.message);});return()=>controller.abort();},[token,peerId,retry]);
  async function save(path,data){setBusy(true);setError('');try{setPolicy(await request(path,token,data));}catch(e){setError(e.message);}finally{setBusy(false);}}

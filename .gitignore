@@ -22,3 +22,4 @@ client/electron-builder.windows.json
 android-native/.kotlin/
 
 /work/
+/volna-*.run

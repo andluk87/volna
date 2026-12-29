@@ -29,31 +29,70 @@ export default forwardRef(function Calls({token,onError,onBeforeCall,accountName
  const diagnosticsSequence=useRef(0),diagnosticsProcess=useRef(messageId());
  const diagnosticsStage=useRef('start'),diagnosticsTimer=useRef(null),diagnosticsLatest=useRef(null);
  function report(event,fields={},c=current.current){if(!token)return;const payload={...fields,sequence:++diagnosticsSequence.current,process_id:diagnosticsProcess.current,uptime_ms:Math.round(performance.now()),generation:generation.current,visible:!document.hidden,focused:document.hasFocus(),report_id:messageId(),event,device:device.current,call_id:c?.id||undefined,platform:window.volnaDesktop?'windows':'web',client_version:clientVersion,client_time:Date.now()};diagnosticsLatest.current={session:token,payload};const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),5000);apiRequest('/calls/diagnostics',token,payload,controller.signal).catch(error=>{if(diagnosticsLatest.current?.payload===payload)diagnosticsLatest.current={session:token,payload:{...payload,report_id:messageId(),delivery_http_status:error.status,delivery_error_type:error.name||'Error'}};}).finally(()=>clearTimeout(timer));}
- async function gather(pc){const summary=await gatherRelayCandidates(pc);if(pc===peer.current)report('rtc.gathered',summary);}
+ async function gather(pc,options){const summary=await gatherRelayCandidates(pc,options);if(pc===peer.current)report('rtc.gathered',summary);}
  function diagnosticStage(stage){diagnosticsStage.current=stage;report('client.stage',{stage});}
  function diagnosticError(error,stage=diagnosticsStage.current){report('client.error',{stage,error_type:error.name||'Error',http_status:error.status});}
- async function request(path,session,data){try{const latest=diagnosticsLatest.current,header=latest?.session===session?callDiagnosticHeader(latest.payload):null;return await retryCallMutation((p,t,d)=>apiRequest(p,t,d,undefined,undefined,header?{'X-Volna-Call-Diagnostics':header}:undefined),path,session,data);}catch(error){if(current.current||path==='/calls/start')diagnosticError(error,path.includes('/current')?'poll':diagnosticsStage.current);throw error;}}
+ async function request(path,session,data,signal){const version=generation.current;try{const latest=diagnosticsLatest.current,header=latest?.session===session?callDiagnosticHeader(latest.payload):null;return await retryCallMutation((p,t,d)=>apiRequest(p,t,d,signal,undefined,header?{'X-Volna-Call-Diagnostics':header}:undefined),path,session,data);}catch(error){if(version===generation.current&&(current.current||path==='/calls/start'))diagnosticError(error,path.includes('/current')?'poll':diagnosticsStage.current);throw error;}}
  const tones=useRef(null);if(!tones.current)tones.current=new CallTones();
  function update(c){if(c&&current.current?.id===c.id&&(c.version??0)<(current.current.version??0))return;current.current=c;setCall(c);window.dispatchEvent(new CustomEvent('volna-call-state',{detail:{accountId,active:!!c}}));tones.current.set(callTone(c,!!connectedAt.current));window.volnaDesktop?.callState({active:!!c,incoming:!!c?.incoming&&c.status==='ringing',id:c?.id,name:accountName?`${c?.peer?.name||'Собеседник'} · ${accountName}`:c?.peer?.name}).catch(()=>{});if(typeof c?.peer_sharing==='boolean'||typeof c?.peer_video==='boolean')setRemoteSharing(!!c.peer_sharing||!!c.peer_video);if(c?.video||c?.peer_video||c?.peer_sharing)setVideoMode(true);}
  function keepAlive(active,c=current.current){if(Capacitor.getPlatform()==='android')NativeCall.keepAlive({active,api:API,token,device:device.current,peer:c?.peer?.name||'Volna'}).catch(()=>{});}
  function videoSender(){return peer.current?.getTransceivers?.().find(t=>t.receiver?.track?.kind==='video')?.sender||null;}
- async function stopScreenShare(){const c=current.current,captured=screen.current;screen.current=null;if(c&&captured)request(`/calls/${c.id}/screen`,token,{device:device.current,sharing:false}).catch(()=>{});if(captured){captured.track.onended=null;captured.track.stop();}const sender=videoSender();try{if(sender?.track)await sender.replaceTrack(null);}catch{}setSharing(false);}
- function cleanup(reason,notifyServer=false){if(current.current)report('client.ended',{stage:diagnosticsStage.current,connected:!!connectedAt.current,end_reason:reason,notify_server:notifyServer,has_peer:!!peer.current,operation_active:operation.current,call_status:current.current.status});clearInterval(diagnosticsTimer.current);diagnosticsTimer.current=null;recovery.current?.dispose();recovery.current=null;setSafetyCode('');keepAlive(false);cameraWanted.current=false;camera.current?.getTracks().forEach(t=>t.stop());camera.current=null;setCameraEnabled(false);setVideoMode(false);setLocalMain(false);setPosition({x:1,y:0});setControls(true);setFront(true);stopScreenShare();generation.current++;clearTimeout(disconnect.current);peer.current?.close();peer.current=null;stream.current?.getTracks().forEach(t=>t.stop());stream.current=null;if(remote.current)remote.current.srcObject=null;if(remoteVideo.current)remoteVideo.current.srcObject=null;remoteAudioStream.current=null;remoteScreenStream.current=null;update(null);setMuted(false);setHasAudio(false);setMinimized(false);setRemoteSharing(false);setScreenReady(false);setPhase('');setElapsed(0);setSoundBlocked(false);connectedAt.current=0;operation.current=false;}
+ async function stopScreenShare(){
+  const c=current.current,captured=screen.current;
+  screen.current=null;setSharing(false);
+  if(!captured)return;
+  captured.track.onended=null;
+  captured.stream.getTracks().forEach(t=>t.stop());
+  if(c)request(`/calls/${c.id}/screen`,token,{device:device.current,sharing:false}).catch(()=>{});
+  const sender=videoSender();
+  try{if(sender?.track===captured.track)await sender.replaceTrack(null);}catch{}
+ }
+ function cleanup(reason,notifyServer=false){if(current.current)report('client.ended',{stage:diagnosticsStage.current,connected:!!connectedAt.current,end_reason:reason,notify_server:notifyServer,has_peer:!!peer.current,operation_active:operation.current,call_status:current.current.status});clearInterval(diagnosticsTimer.current);diagnosticsTimer.current=null;recovery.current?.dispose();recovery.current=null;setSafetyCode('');keepAlive(false);videoBusy.current=false;cameraWanted.current=false;camera.current?.getTracks().forEach(t=>t.stop());camera.current=null;setCameraEnabled(false);setVideoMode(false);setLocalMain(false);setPosition({x:1,y:0});setControls(true);setFront(true);stopScreenShare();generation.current++;clearTimeout(disconnect.current);peer.current?.close();peer.current=null;stream.current?.getTracks().forEach(t=>t.stop());stream.current=null;if(remote.current)remote.current.srcObject=null;if(remoteVideo.current)remoteVideo.current.srcObject=null;remoteAudioStream.current=null;remoteScreenStream.current=null;update(null);setMuted(false);setHasAudio(false);setMinimized(false);setRemoteSharing(false);setScreenReady(false);setPhase('');setElapsed(0);setSoundBlocked(false);connectedAt.current=0;operation.current=false;}
  async function end(reason){const c=current.current;cleanup(reason,true);if(c)try{await request(`/calls/${c.id}/end`,token,{device:device.current,end_reason:reason});}catch{}}
  const endRef=useRef(end);endRef.current=end;
  function check(version){if(version!==generation.current)throw Object.assign(Error('Отменено'),{name:'AbortError'});}
+ async function stopCamera(){
+  const old=camera.current,c=current.current;
+  camera.current=null;setCameraEnabled(false);
+  old?.getTracks().forEach(t=>t.stop());
+  if(!screen.current)await videoSender()?.replaceTrack(null);
+  if(c&&current.current?.id===c.id)await request(`/calls/${c.id}/camera`,token,{device:device.current,enabled:false});
+ }
  async function toggleScreenShare(){
   if(screen.current){await stopScreenShare();return;}
+  if(videoBusy.current)return;
   if(!navigator.mediaDevices?.getDisplayMedia){onError('Демонстрация экрана недоступна в этом браузере. Откройте VLN в актуальном браузере на HTTPS.');return;}
-  if(camera.current)await toggleCamera(false);
+  // Camera and display use the same video sender. Allow only one capture prompt.
+  videoBusy.current=true;
   const version=generation.current,pc=peer.current;let capture;
-  try{capture=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:15,max:15},width:{ideal:1280,max:1280},height:{ideal:720,max:720}},audio:false});if(version!==generation.current||pc!==peer.current){capture.getTracks().forEach(t=>t.stop());return;}const track=capture.getVideoTracks()[0],sender=videoSender();if(!track||!sender)throw Error('Видеоканал звонка недоступен. Обновите приложение у обоих участников.');screen.current={stream:capture,track};await sender.replaceTrack(track);await limitCallSenders(pc).catch(()=>{});if(version!==generation.current){capture.getTracks().forEach(t=>t.stop());return;}await request(`/calls/${current.current.id}/screen`,token,{device:device.current,sharing:true});if(version!==generation.current){capture.getTracks().forEach(t=>t.stop());return;}track.onended=()=>{if(screen.current?.track===track)stopScreenShare();};setSharing(true);}catch(e){capture?.getTracks().forEach(t=>t.stop());if(screen.current?.stream===capture)screen.current=null;if(e.name!=='NotAllowedError')onError(e.message||'Не удалось начать демонстрацию экрана');}
+  try{
+   capture=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:15,max:15},width:{ideal:1280,max:1280},height:{ideal:720,max:720}},audio:false});
+   check(version);
+   const track=capture.getVideoTracks()[0],sender=videoSender();
+   if(!track||!sender)throw Error('Видеоканал звонка недоступен. Обновите приложение у обоих участников.');
+   screen.current={stream:capture,track};
+   track.onended=()=>{if(screen.current?.track===track)stopScreenShare();};
+   if(track.readyState==='ended'){await stopScreenShare();return;}
+   setSharing(true);
+   if(camera.current){await stopCamera();check(version);}
+   if(screen.current?.track!==track)return;
+   await sender.replaceTrack(track);await limitCallSenders(pc).catch(()=>{});check(version);
+   if(screen.current?.track!==track)return;
+   const path=`/calls/${current.current.id}/screen`;
+   await request(path,token,{device:device.current,sharing:true});check(version);
+   // A delayed enable response must not undo the browser's stop-sharing action.
+   if(!screen.current)request(path,token,{device:device.current,sharing:false}).catch(()=>{});
+  }catch(e){
+   if(capture&&screen.current?.stream===capture)await stopScreenShare();
+   else capture?.getTracks().forEach(t=>t.stop());
+   if(version===generation.current&&e.name!=='NotAllowedError')onError(e.message||'Не удалось начать демонстрацию экрана');
+  }finally{if(version===generation.current)videoBusy.current=false;}
  }
  async function toggleCamera(enabled=!camera.current,facing=front){
   if(videoBusy.current)return;videoBusy.current=true;const version=generation.current,pc=peer.current;let capture;
   try {
-   if(!enabled){const old=camera.current;camera.current=null;old?.getTracks().forEach(t=>t.stop());if(!screen.current)await videoSender()?.replaceTrack(null);setCameraEnabled(false);if(current.current)await request(`/calls/${current.current.id}/camera`,token,{device:device.current,enabled:false});return;}
-   if(screen.current)await stopScreenShare();
+   if(!enabled){await stopCamera();return;}
+   if(screen.current){await stopScreenShare();check(version);}
    capture=await navigator.mediaDevices.getUserMedia({audio:false,video:cameraConstraints(facing,true)});
    if(version!==generation.current||pc!==peer.current){capture.getTracks().forEach(t=>t.stop());return;}
    const track=capture.getVideoTracks()[0],sender=videoSender();if(!track||!sender)throw Error('Видеоканал недоступен. Обновите приложение у обоих участников.');
@@ -61,8 +100,9 @@ export default forwardRef(function Calls({token,onError,onBeforeCall,accountName
    if(localVideo.current)localVideo.current.srcObject=capture;
    await request(`/calls/${current.current.id}/camera`,token,{device:device.current,enabled:true});check(version);
    track.onended=()=>{if(camera.current===capture)toggleCamera(false);};
+   if(track.readyState==='ended')await stopCamera();
   }catch(e){capture?.getTracks().forEach(t=>t.stop());if(version===generation.current){if(camera.current===capture){camera.current=null;setCameraEnabled(false);videoSender()?.replaceTrack(null).catch(()=>{});request(`/calls/${current.current?.id}/camera`,token,{device:device.current,enabled:false}).catch(()=>{});}if(e.name!=='AbortError')onError(e.name==='NotAllowedError'?'Разрешите доступ к камере. Голосовой звонок продолжается.':e.message||'Не удалось включить камеру');}}
-  finally{videoBusy.current=false;}
+  finally{if(version===generation.current)videoBusy.current=false;}
  }
  async function openPip(){const video=localMain?localVideo.current:remoteVideo.current;if(!video?.srcObject){onError('Включите видео для маленького окна');return;}try{await video.requestPictureInPicture();}catch{onError('Маленькое окно недоступно в этом браузере');}}
  function previewDown(e){e.stopPropagation();e.currentTarget.setPointerCapture(e.pointerId);drag.current={x:e.clientX,y:e.clientY,position,moved:false};}
@@ -78,8 +118,8 @@ export default forwardRef(function Calls({token,onError,onBeforeCall,accountName
   if(!incoming&&pc.addTransceiver)pc.addTransceiver('video',{direction:'sendrecv'});
   remoteAudioStream.current=new MediaStream();remoteScreenStream.current=new MediaStream();
   pc.ontrack=e=>{if(pc!==peer.current)return;const video=e.track.kind==='video',received=video?remoteScreenStream.current:remoteAudioStream.current;if(!received.getTracks().some(t=>t.id===e.track.id))received.addTrack(e.track);
-   if(video){if(remoteVideo.current)remoteVideo.current.srcObject=received;if(current.current?.peer_sharing===undefined){setRemoteSharing(!e.track.muted);e.track.onmute=()=>setRemoteSharing(false);e.track.onunmute=()=>setRemoteSharing(true);}e.track.onended=()=>setRemoteSharing(false);}
-   else{if(remote.current)remote.current.srcObject=received;remote.current?.play().catch(e=>{setSoundBlocked(true);diagnosticError(e,'remote_track');});}
+   if(video){if(remoteVideo.current)remoteVideo.current.srcObject=received;if(current.current?.peer_sharing===undefined){setRemoteSharing(!e.track.muted);e.track.onmute=()=>{if(peer.current===pc)setRemoteSharing(false);};e.track.onunmute=()=>{if(peer.current===pc)setRemoteSharing(true);};}e.track.onended=()=>{if(peer.current===pc)setRemoteSharing(false);};}
+   else{if(remote.current)remote.current.srcObject=received;remote.current?.play().catch(e=>{if(peer.current!==pc)return;setSoundBlocked(true);diagnosticError(e,'remote_track');});}
   };
   recovery.current=new CallRecovery({pc,getCall:()=>current.current,request:(path,data)=>request(path,token,data),onCall:update,onProgress:()=>pollWake.current(),onPhase:setPhase,onFailure:message=>{onError(message);endRef.current('recovery_timeout');},onSafety:setSafetyCode,isCurrent:()=>version===generation.current&&peer.current===pc,device:device.current,gather});
   pc.onconnectionstatechange=()=>{if(pc!==peer.current)return;report('rtc.state',{connection:pc.connectionState,ice:pc.iceConnectionState,gathering:pc.iceGatheringState,signaling:pc.signalingState});if(pc.connectionState==='connected'){limitCallSenders(pc).catch(()=>{});tones.current.stop();clearTimeout(disconnect.current);setPhase('Разговор');if(!connectedAt.current)connectedAt.current=Date.now();recovery.current?.sync(current.current).catch(()=>{});setScreenReady(pc.getTransceivers().some(t=>t.receiver?.track?.kind==='video'&&['sendrecv','sendonly'].includes(t.currentDirection)));}else if(pc.connectionState==='failed'){recovery.current?.disconnected();}else if(pc.connectionState==='disconnected'){recovery.current?.disconnected();}};
@@ -91,38 +131,65 @@ export default forwardRef(function Calls({token,onError,onBeforeCall,accountName
   const stats=async()=>{try{const values=await pc.getStats();if(pc===peer.current)report('rtc.stats',callStats(values));}catch{}};clearInterval(diagnosticsTimer.current);diagnosticsTimer.current=setInterval(stats,5000);
   return pc;
  }
+ async function setupFailed(version,error,reason){
+  // Permissions and network requests may settle after hangup or during a later call.
+  if(version!==generation.current)return;
+  if(error.code==='CALL_ANSWERED_ELSEWHERE'){cleanup('other_device');return;}
+  if(error.status===404&&current.current){cleanup('server_no_call');return;}
+  diagnosticError(error);
+  const micErrors={
+   NotAllowedError:'Разрешите доступ к микрофону для звонка.',
+   NotFoundError:'Микрофон не найден. Проверьте настройки звонков.',
+   NotReadableError:'Не удалось включить микрофон. Проверьте, не занят ли он другим приложением.',
+   AbortError:'Не удалось включить микрофон. Повторите звонок.'
+  };
+  onError((diagnosticsStage.current==='microphone'&&micErrors[error.name])||error.message||'Не удалось начать звонок');
+  await end(reason);
+ }
  async function start(chat,video=false){
   if(current.current||operation.current){onError('Сначала завершите текущий звонок');return;}
   cameraWanted.current=!!video;tones.current.unlock();window.volnaDesktop?.callState({active:true}).catch(()=>{});operation.current=true;const version=++generation.current;setPhase('Подготовка звонка…');started.current=Date.now();
-  diagnosticStage('start');try{const c=await request('/calls/start',token,{chat_id:chat.id,device:device.current,video:!!video,protocol:2,client_id:messageId()});if(version!==generation.current){request(`/calls/${c.id}/end`,token,{device:device.current,end_reason:'operation_cancelled'}).catch(()=>{});return;}update(c);const pc=await prepare(version);check(version);await pc.setLocalDescription(economicalAudioDescription(await pc.createOffer()));await gather(pc);check(version);const result=await request(`/calls/${c.id}/offer`,token,{device:device.current,description:pc.localDescription.toJSON()});check(version);update(result);setPhase('Устанавливаем соединение…');}catch(e){if(e.name!=='AbortError'){diagnosticError(e);if(e.code==='CALL_ANSWERED_ELSEWHERE'){cleanup('other_device');return;}onError(e.message);await end('start_error');}}finally{if(version===generation.current){operation.current=false;pollWake.current();}}
+  diagnosticStage('start');try{const c=await request('/calls/start',token,{chat_id:chat.id,device:device.current,video:!!video,protocol:2,client_id:messageId()});if(version!==generation.current){request(`/calls/${c.id}/end`,token,{device:device.current,end_reason:'operation_cancelled'}).catch(()=>{});return;}update(c);const pc=await prepare(version);check(version);await pc.setLocalDescription(economicalAudioDescription(await pc.createOffer()));await gather(pc);check(version);const result=await request(`/calls/${c.id}/offer`,token,{device:device.current,description:pc.localDescription.toJSON()});check(version);update(result);setPhase('Устанавливаем соединение…');}catch(e){await setupFailed(version,e,'start_error');}finally{if(version===generation.current){operation.current=false;pollWake.current();}}
  }
  async function accept(){const c=current.current;cameraWanted.current=!!c?.video;if(!c||operation.current)return;tones.current.unlock();operation.current=true;const version=++generation.current;started.current=Date.now();setPhase('Подключаем микрофон…');
-  diagnosticStage('accept');try{const accepted=await request(`/calls/${c.id}/accept`,token,{device:device.current,protocol:2});check(version);update(accepted);const pc=await prepare(version,true);check(version);await pc.setRemoteDescription(c.offer);for(const t of pc.getTransceivers()){if(t.receiver?.track?.kind==='video')t.direction='sendrecv';}await pc.setLocalDescription(economicalAudioDescription(await pc.createAnswer()));setScreenReady(pc.getTransceivers().some(t=>t.receiver?.track?.kind==='video'&&['sendrecv','sendonly'].includes(t.currentDirection)));await gather(pc);check(version);const result=await request(`/calls/${c.id}/answer`,token,{device:device.current,description:pc.localDescription.toJSON()});check(version);update(result);if(pc.connectionState!=='connected')setPhase('Соединяем…');}catch(e){if(e.name!=='AbortError'){diagnosticError(e);if(e.code==='CALL_ANSWERED_ELSEWHERE'){cleanup('other_device');return;}onError(e.message);await end('accept_error');}}finally{if(version===generation.current){operation.current=false;pollWake.current();}}
+  diagnosticStage('accept');try{const accepted=await request(`/calls/${c.id}/accept`,token,{device:device.current,protocol:2});check(version);update(accepted);const pc=await prepare(version,true);check(version);await pc.setRemoteDescription(c.offer);check(version);for(const t of pc.getTransceivers()){if(t.receiver?.track?.kind==='video')t.direction='sendrecv';}await pc.setLocalDescription(economicalAudioDescription(await pc.createAnswer()));check(version);setScreenReady(pc.getTransceivers().some(t=>t.receiver?.track?.kind==='video'&&['sendrecv','sendonly'].includes(t.currentDirection)));await gather(pc);check(version);const result=await request(`/calls/${c.id}/answer`,token,{device:device.current,description:pc.localDescription.toJSON()});check(version);update(result);if(pc.connectionState!=='connected')setPhase('Соединяем…');}catch(e){await setupFailed(version,e,'accept_error');}finally{if(version===generation.current){operation.current=false;pollWake.current();}}
  }
  useImperativeHandle(ref,()=>({start,isBusy:()=>!!current.current||operation.current,isUsingAudio:()=>!!stream.current||operation.current&&!!current.current&&!current.current.incoming}));
  useEffect(()=>{
-  let disposed=false,polling=false,queued=false,lastPoll=0,lastSuccess=Date.now(),lastDebug=0;
+  let disposed=false,polling=false,queued=false,pollController=null,lastPoll=0,lastSuccess=Date.now(),lastDebug=0;
   const lifecycle=action=>{if(current.current)report('client.lifecycle',{lifecycle:action,has_peer:!!peer.current,operation_active:operation.current,call_status:current.current.status});};
   const visibility=()=>lifecycle('visibility_changed'),focus=()=>lifecycle('window_focused'),blur=()=>lifecycle('window_blurred'),pagehide=()=>lifecycle('page_hidden');
   document.addEventListener('visibilitychange',visibility);window.addEventListener('focus',focus);window.addEventListener('blur',blur);window.addEventListener('pagehide',pagehide);
-  async function poll(){if(disposed)return;if(polling||operation.current){queued=true;return;}queued=false;polling=true;lastPoll=Date.now();const version=generation.current;
-   try{const c=await request('/calls/current?device='+device.current,token);if(disposed||version!==generation.current||operation.current)return;lastSuccess=Date.now();if(c&&(c.version!==current.current?.version||Date.now()-lastDebug>=10000)){lastDebug=Date.now();report('client.lifecycle',{lifecycle:'poll_snapshot',call_status:c.status,call_version:c.version,restart_generation:c.restart_generation,has_peer:!!peer.current,operation_active:operation.current},c);}if(!c){if(current.current)cleanup('server_no_call');return;}if(c.incoming&&!current.current&&!callDevices().incoming)return;if(c.status==='other-device'){if(current.current){cleanup('other_device');}return;}
+  async function currentCall(){
+   const controller=new AbortController();
+   pollController=controller;
+   const timeout=setTimeout(()=>controller.abort(),8000);
+   try{return await request('/calls/current?device='+device.current,token,undefined,controller.signal);}
+   finally{clearTimeout(timeout);pollController=null;}
+  }
+  async function poll(){if(disposed)return;if(polling||(operation.current&&!current.current)){queued=true;return;}queued=false;polling=true;lastPoll=Date.now();const version=generation.current;
+   try{const c=await currentCall();if(disposed||version!==generation.current)return;lastSuccess=Date.now();if(c&&(c.version!==current.current?.version||Date.now()-lastDebug>=10000)){lastDebug=Date.now();report('client.lifecycle',{lifecycle:'poll_snapshot',call_status:c.status,call_version:c.version,restart_generation:c.restart_generation,has_peer:!!peer.current,operation_active:operation.current},c);}if(!c){if(current.current)cleanup('server_no_call');return;}if(c.incoming&&!current.current&&!callDevices().incoming)return;if(c.status==='other-device'){if(current.current){cleanup('other_device');}return;}
     if(current.current?.id===c.id&&(c.version??0)<(current.current.version??0))return;
-    if(current.current&&current.current.id!==c.id)cleanup('call_replaced');
+    if(current.current&&current.current.id!==c.id){cleanup('call_replaced');queued=true;return;}
+    // During microphone permission and ICE gathering only observe cancellation.
+    // The setup operation is still responsible for applying offer and answer.
+    if(operation.current)return;
     if(!c.incoming&&c.status==='ringing')setPhase(c.ring_received?'У собеседника входящий звонок…':'Устанавливаем соединение…');
     if(!c.incoming&&c.status==='connecting'&&current.current?.status==='ringing'){started.current=Date.now();setPhase('Собеседник отвечает…');}
     if(!current.current){if(c.incoming&&c.status==='ringing'){update(c);setPhase(c.video?'Входящий видеозвонок':'Входящий аудиозвонок');}else return;}else if(current.current.id===c.id)update(c);
     if(c.incoming&&c.status==='ringing'&&!c.ring_received)await request(`/calls/${c.id}/ringing`,token,{device:device.current});
-    const pc=peer.current;if(!c.incoming&&c.answer&&pc&&!pc.remoteDescription){started.current=Date.now();await pc.setRemoteDescription(c.answer);setScreenReady(pc.getTransceivers().some(t=>t.receiver?.track?.kind==='video'&&['sendrecv','sendonly'].includes(t.currentDirection)));if(pc.connectionState!=='connected')setPhase('Соединяем…');}
+    if(disposed||version!==generation.current)return;
+    const pc=peer.current;if(!c.incoming&&c.answer&&pc&&!pc.remoteDescription){started.current=Date.now();await pc.setRemoteDescription(c.answer);if(disposed||version!==generation.current)return;setScreenReady(pc.getTransceivers().some(t=>t.receiver?.track?.kind==='video'&&['sendrecv','sendonly'].includes(t.currentDirection)));if(pc.connectionState!=='connected')setPhase('Соединяем…');}
     if(pc)await recovery.current?.sync(c);
+    if(disposed||version!==generation.current)return;
     if(pc&&!connectedAt.current&&pc.connectionState!=='connected'&&Date.now()-started.current>60000){onError('Не удалось соединиться за минуту. Проверьте сеть и TURN.');await endRef.current('connect_timeout');}
-   }catch(e){if(!disposed&&current.current&&!document.hidden&&(e.status===401||Date.now()-lastSuccess>20000)){onError('Звонок прерван: нет связи с сервером');cleanup('poll_timeout');}}
+   }catch(e){if(!disposed&&version===generation.current&&current.current&&!document.hidden&&(e.status===401||Date.now()-lastSuccess>20000)){onError('Звонок прерван: нет связи с сервером');cleanup('poll_timeout');}}
    finally{polling=false;if(queued&&!disposed&&!operation.current)queueMicrotask(poll);}
   }
   const signal=e=>{if(String(e.detail?.type||'').startsWith('call.')||e.detail?.type==='rtc.ice_restart'||e.detail?.type==='rtc.answer')poll();};window.addEventListener('volna-media-event',signal);
   pollWake.current=poll;
   poll();const timer=setInterval(()=>{const c=current.current,waiting=c&&(peer.current?.connectionState!=='connected'||c.reconnecting);if(Date.now()-lastPoll>=(waiting?500:2000))poll();},500),ticks=setInterval(()=>{if(connectedAt.current)setElapsed(Math.floor((Date.now()-connectedAt.current)/1000));},1000);
-  return()=>{disposed=true;pollWake.current=()=>{};document.removeEventListener('visibilitychange',visibility);window.removeEventListener('focus',focus);window.removeEventListener('blur',blur);window.removeEventListener('pagehide',pagehide);window.removeEventListener('volna-media-event',signal);clearInterval(timer);clearInterval(ticks);const c=current.current;cleanup('component_unmount',!!c);if(c)request(`/calls/${c.id}/end`,token,{device:device.current,end_reason:'component_unmount'}).catch(()=>{});};
+  return()=>{disposed=true;pollController?.abort();pollWake.current=()=>{};document.removeEventListener('visibilitychange',visibility);window.removeEventListener('focus',focus);window.removeEventListener('blur',blur);window.removeEventListener('pagehide',pagehide);window.removeEventListener('volna-media-event',signal);clearInterval(timer);clearInterval(ticks);const c=current.current;cleanup('component_unmount',!!c);if(c)request(`/calls/${c.id}/end`,token,{device:device.current,end_reason:'component_unmount'}).catch(()=>{});};
  },[accountId||token]);
  useEffect(()=>()=>tones.current.close(),[]);
  useEffect(()=>{if(phase==='Разговор'&&screenReady&&call?.status==='active'&&cameraWanted.current&&!camera.current){cameraWanted.current=false;toggleCamera(true);}},[phase,screenReady,call?.status]);

@@ -9,7 +9,7 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {normalizePhone} from './phone-auth.mjs';
 import {ADMIN_PHONE,initAdminSchema,readAdminSettings,validateAdminSettings} from './admin-config.mjs';
-import {canonicalUsername,usernameProblem,availablePhoneUsername} from './usernames.mjs';
+import {canonicalUsername,usernameProblem,availableUsername} from './usernames.mjs';
 const fail=(status,message)=>Object.assign(Error(message),{status});
 const secret=()=>randomBytes(32).toString('base64url');
 const hash=value=>createHash('sha256').update(String(value)).digest('hex');
@@ -140,7 +140,7 @@ export function createAdminServer({db,uploads,json,body,publish,broadcast,hydrat
     if(method==='POST'){const d=await body(req),reason=text(d.reason);if(op==='block'){protectedUser(id);const blocked=boolean(d.blocked);transaction(()=>{db.prepare('UPDATE users SET admin_blocked=?,admin_reason=? WHERE id=?').run(+blocked,reason,id);if(blocked)revokeUser(id);audit(blocked?'user.block':'user.unblock',id,reason);});notifyProfile(id);}
      else if(op==='sessions'){requireConfirm(d,id);revokeUser(id);audit('user.sessions.revoke',id,reason);}
      else if(op==='anonymize'){protectedUser(id);requireConfirm(d,id);transaction(()=>{revokeUser(id);db.prepare("UPDATE users SET phone='deleted:'||id,username=?,name='Удалённый пользователь',bio='',avatar_id=NULL,avatar_hidden=1,admin_blocked=1,admin_reason=? WHERE id=?").run('deleted_'+id+'_'+randomBytes(4).toString('hex'),reason,id);audit('user.anonymize',id,reason);});notifyProfile(id);}
-     else if(!op){const name=text(d.name,64),bio=typeof d.bio==='string'?d.bio.trim():'';if(bio.length>280)throw fail(400,'Описание — до 280 символов');const nick=canonicalUsername(d.username),problem=usernameProblem(nick,{allowNumeric:nick===row.username});if(problem)throw fail(400,problem);if(db.prepare('SELECT 1 FROM users WHERE username_normalized=? AND id<>?').get(nick,id))throw fail(409,'Username уже занят');db.prepare('UPDATE users SET name=?,bio=?,username=?,avatar_hidden=? WHERE id=?').run(name,bio,nick,+boolean(d.avatar_hidden),id);audit('user.edit',id,reason);notifyProfile(id);}
+     else if(!op){const name=text(d.name,64),bio=typeof d.bio==='string'?d.bio.trim():'';if(bio.length>280)throw fail(400,'Описание — до 280 символов');const nick=canonicalUsername(d.username),problem=usernameProblem(nick,{phone:row.phone});if(problem)throw fail(400,problem);if(db.prepare('SELECT 1 FROM users WHERE username_normalized=? AND id<>?').get(nick,id))throw fail(409,'Username уже занят');db.prepare('UPDATE users SET name=?,bio=?,username=?,avatar_hidden=? WHERE id=?').run(name,bio,nick,+boolean(d.avatar_hidden),id);audit('user.edit',id,reason);notifyProfile(id);}
      else throw fail(404,'Не найдено');return json(res,200,{ok:true});}
    }
    if(path==='/admin/api/chats'&&method==='POST'){
@@ -212,7 +212,7 @@ export function createAdminServer({db,uploads,json,body,publish,broadcast,hydrat
    if(path==='/admin/api/announcement'&&method==='POST'){
     const d=await body(req),message=text(d.text,4000),reason=text(d.reason);requireConfirm(d,'SEND');
     const users=db.prepare('SELECT id FROM users WHERE admin_blocked=0 AND phone IS NOT NULL').all();if(users.length>20000)throw fail(409,'Рассылка для более 20 000 аккаунтов требует отдельной очереди');
-    const result=transaction(()=>{let author=db.prepare('SELECT id FROM users WHERE phone=?').get(adminPhone);if(!author)author={id:Number(db.prepare('INSERT INTO users(username,name,phone) VALUES(?,?,?)').run(availablePhoneUsername(db,adminPhone),'Администратор Волны',adminPhone).lastInsertRowid)};
+    const result=transaction(()=>{let author=db.prepare('SELECT id FROM users WHERE phone=?').get(adminPhone);if(!author)author={id:Number(db.prepare('INSERT INTO users(username,name,phone) VALUES(?,?,?)').run(availableUsername(db),'Администратор Волны',adminPhone).lastInsertRowid)};
      const prior=db.prepare("SELECT value FROM admin_meta WHERE key='announcement-chat'").get();let channel=prior?db.prepare('SELECT id FROM chats WHERE id=? AND admin_deleted=0').get(Number(prior.value)):null;
      if(!channel){channel={id:Number(db.prepare("INSERT INTO chats(pair,kind,title,description,created_by,posting_policy) VALUES(?,'channel','Новости Волны','Объявления администратора',?,'admins')").run('admin:'+randomBytes(16).toString('hex'),author.id).lastInsertRowid)};db.prepare("INSERT INTO admin_meta VALUES('announcement-chat',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(channel.id));}
      for(const uid of new Set([author.id,...users.map(u=>u.id)]))db.prepare('INSERT OR IGNORE INTO members(chat_id,user_id,role) VALUES(?,?,?)').run(channel.id,uid,uid===author.id?'owner':'member');

@@ -58,7 +58,7 @@ internal fun ChatListScreen(
     onAppearance: () -> Unit, onCommunityEntry: (String) -> Unit, onSavedMessages: () -> Unit,
     api: NativeApi, cache: NativeCache, onCall: (VolnaChat) -> Unit, onVideo: (VolnaChat) -> Unit, onSearchMessage: (VolnaMessage) -> Unit,
     onSwitchAccount: (NativeAccount?) -> Unit, onRetry: () -> Unit, onAppearanceChange: (NativeAppearance) -> Unit,
-    onOpenAttachment: (VolnaMessage) -> Unit = onSearchMessage
+    onOpenAttachment: (VolnaMessage) -> Unit = onSearchMessage, pendingChats: Set<Long> = emptySet()
 ) {
     val context = LocalContext.current
     var tab by rememberSaveable(user?.id) { mutableStateOf("chats") }
@@ -142,7 +142,7 @@ internal fun ChatListScreen(
                     if(searchOpen||query.isNotBlank())NativeSearchField(query,onQuery,"Поиск чатов",compact=true,requestFocus=searchOpen)
                     if(query.trim().length>=2)NativeGlobalSearch(query,token,api,chats,people,onSelect,onStartChat,onSearchMessage)
                     else Box(Modifier.weight(1f)) {
-                        val folderContent: @Composable (String)->Unit = { key -> NativeChatFolderList(chats,folders,key,user?.id,token,drafts,navigationHeight+12.dp,onSelect,onChatPreference,{filter="archived"}) }
+                        val folderContent: @Composable (String)->Unit = { key -> NativeChatFolderList(chats,folders,key,user?.id,token,drafts,navigationHeight+12.dp,onSelect,onChatPreference,{filter="archived"},pendingChats) }
                         if(filter=="archived")Column(Modifier.fillMaxSize()){NativeFolderTabs(folders,chats,filter){filter=it};Box(Modifier.weight(1f)){folderContent("archived")}}
                         else folderPageState.SaveableStateProvider("folder-pager-${user?.id}"){NativeFolderPager(folders,chats,filter,{filter=it},Modifier.fillMaxSize(),folderContent)}
                         FloatingActionButton(onClick = { tab = "contacts" }, modifier = Modifier.align(Alignment.BottomEnd).padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = navigationHeight + 16.dp), containerColor = Accent, contentColor = AccentText,shape=CircleShape) { Icon(Icons.Outlined.AddComment, "Новый чат") }
@@ -242,7 +242,7 @@ internal fun ChatListScreen(
 }
 
 @Composable
-internal fun NativeChatFolderList(chats: List<VolnaChat>,folders: List<NativeFolder>,filter: String,userId: Long?,token: String,drafts: NativeDrafts,bottomInset: androidx.compose.ui.unit.Dp,onSelect: (VolnaChat)->Unit,onPreference: (VolnaChat,String,Boolean)->Unit,onArchive: ()->Unit) {
+internal fun NativeChatFolderList(chats: List<VolnaChat>,folders: List<NativeFolder>,filter: String,userId: Long?,token: String,drafts: NativeDrafts,bottomInset: androidx.compose.ui.unit.Dp,onSelect: (VolnaChat)->Unit,onPreference: (VolnaChat,String,Boolean)->Unit,onArchive: ()->Unit, pendingChats: Set<Long> = emptySet()) {
     val visible=nativeVisibleFolderChats(chats,folders,filter)
     LazyColumn(Modifier.fillMaxSize().testTag("chat-folder-list-$filter"),contentPadding=PaddingValues(bottom=bottomInset)) {
         val archivedCount=chats.count{it.archived}
@@ -251,7 +251,7 @@ internal fun NativeChatFolderList(chats: List<VolnaChat>,folders: List<NativeFol
             Row(Modifier.fillMaxWidth().clickable(onClick=onArchive).padding(horizontal=16.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically){Box(Modifier.size(48.dp).clip(CircleShape).background(Panel),contentAlignment=Alignment.Center){Icon(Icons.Outlined.Archive,"Архив",tint=TextMain,modifier=Modifier.size(28.dp))};Column(Modifier.padding(start=12.dp)){NativeText("Архив чатов",fontSize=16.sp,fontWeight=FontWeight.SemiBold);NativeText("Чатов: $archivedCount",color=Muted,fontSize=14.sp)}}
         }
         if(visible.isEmpty())item{NativeEmptyState(Icons.Outlined.ChatBubbleOutline,if(chats.isEmpty())"Чатов пока нет" else "Здесь пока пусто","Найдите человека или создайте группу")}
-        items(visible,key={it.id}){chat->NativeChatRow(chat,userId,token,drafts.get(chat.id),{onSelect(chat)},{key,value->onPreference(chat,key,value)})}
+        items(visible,key={it.id}){chat->NativeChatRow(chat,userId,token,drafts.get(chat.id),{onSelect(chat)},{key,value->onPreference(chat,key,value)},chat.id in pendingChats)}
     }
 }
 
@@ -328,7 +328,7 @@ private fun NativeGlobalSearch(query: String, token: String, api: NativeApi, cha
 }
 
 @Composable
-internal fun NativeChatRow(chat: VolnaChat, me: Long?, token: String, draft: String, onSelect: () -> Unit, onPreference: ((String, Boolean) -> Unit)?) {
+internal fun NativeChatRow(chat: VolnaChat, me: Long?, token: String, draft: String, onSelect: () -> Unit, onPreference: ((String, Boolean) -> Unit)?, pending: Boolean = false) {
     var menu by remember(chat.id) { mutableStateOf(false) }
     var historyAction by remember(chat.id) { mutableStateOf("") }
     Row(Modifier.fillMaxWidth().combinedClickable(onClick = onSelect, onLongClick = { if (onPreference != null) menu = true }).heightIn(min = 64.dp).padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -342,8 +342,8 @@ internal fun NativeChatRow(chat: VolnaChat, me: Long?, token: String, draft: Str
                 NativeText(nativeClock(chat.lastAt), Modifier.padding(start = 4.dp), color = Muted, fontSize = 12.sp)
             }
             Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (draft.isBlank() && chat.lastCall) Icon(if (chat.lastCallIncoming) Icons.Outlined.CallReceived else Icons.Outlined.CallMade, null, tint = Accent, modifier = Modifier.padding(end = 4.dp).size(16.dp))
-                NativeText(if (draft.isNotBlank()) "Черновик: $draft" else chat.lastText.ifBlank { "Начните разговор" }, Modifier.weight(1f), color = if (draft.isNotBlank() || chat.lastCall) Accent else Muted, fontSize = 13.sp, lineHeight = 18.sp, letterSpacing = 0.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (!pending && draft.isBlank() && chat.lastCall) Icon(if (chat.lastCallIncoming) Icons.Outlined.CallReceived else Icons.Outlined.CallMade, null, tint = Accent, modifier = Modifier.padding(end = 4.dp).size(16.dp))
+                NativeText(if (pending) "Не отправлено" else if (draft.isNotBlank()) "Черновик: $draft" else chat.lastText.ifBlank { "Начните разговор" }, Modifier.weight(1f), color = if (pending) MaterialTheme.colorScheme.error else if (draft.isNotBlank() || chat.lastCall) Accent else Muted, fontSize = 13.sp, lineHeight = 18.sp, letterSpacing = 0.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 NativeUnreadBadge(chat.unread, Modifier.padding(start = 8.dp), containerColor = if (chat.muted) Muted else Accent, contentColor = if (chat.muted) Panel else AccentText, manualUnread = chat.manualUnread, fontSize = 12.sp)
             }
         }

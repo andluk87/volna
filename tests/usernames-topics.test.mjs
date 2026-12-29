@@ -3,10 +3,13 @@ async function fixture(t,options={}){const sent=[];let now=Date.now();const app=
  async function call(path,token,data,method){const r=await fetch(base+path,{method:method||(data===undefined?'GET':'POST'),headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},...(data===undefined?{}:{body:JSON.stringify(data)})});return {status:r.status,data:await r.json()};}
  async function login(phone){now+=60001;const request=await call('/auth/sms/request','',{phone});assert.equal(request.status,200);const result=await call('/auth/sms/verify','',{sms_session_id:request.data.sms_session_id,code:sent.at(-1).code});assert.equal(result.status,200);return result.data;}
  return {app,call,login};}
-test('public usernames: phone defaults, case-insensitive unique change, suggestions, reserved names and unchanged identity',async t=>{
- const {app,call,login}=await fixture(t),a=await login('+7 (968) 141-12-41'),b=await login('+79681411242');assert.equal(a.user.username,'79681411241');assert.equal(a.user.display_username,'@79681411241');assert.equal(a.user.profile_url,'https://volna.lknet.ru/79681411241');
+test('public usernames: private defaults, case-insensitive unique change, suggestions, reserved names and unchanged identity',async t=>{
+ const {app,call,login}=await fixture(t),a=await login('+7 (968) 141-12-41'),b=await login('+79681411242');assert.match(a.user.username,/^user_[a-z]{12}$/);
+ assert.equal(a.user.display_username,'@'+a.user.username);assert.equal(a.user.profile_url,'https://volna.lknet.ru/'+a.user.username);
+ assert.notEqual(a.user.username,b.user.username);assert.equal((await call('/public/users/79681411241')).status,404);
+ assert.equal((await call('/public/users/'+a.user.username)).data.id,a.user.id);
  const changed=await call('/users/me/username',a.token,{username:'@NiCk'},'PATCH');assert.equal(changed.status,200);assert.equal(changed.data.user.id,a.user.id);assert.equal(changed.data.user.phone,a.user.phone);assert.equal(changed.data.username,'nick');
- assert.equal((await call('/public/users/79681411241')).status,404);const publicProfile=await call('/public/users/NICK');assert.equal(publicProfile.status,200);assert.equal(publicProfile.data.username,'nick');for(const key of ['phone','hash','token','refresh_token'])assert.equal(publicProfile.data[key],undefined);
+ assert.equal((await call('/public/users/'+a.user.username)).status,404);const publicProfile=await call('/public/users/NICK');assert.equal(publicProfile.status,200);assert.equal(publicProfile.data.username,'nick');for(const key of ['phone','hash','token','refresh_token'])assert.equal(publicProfile.data[key],undefined);
  const check=await call('/users/username/check?username=Nick',b.token);assert.equal(check.data.available,false);assert.ok(check.data.suggestions.length>=3);for(const nick of check.data.suggestions)assert.equal((await call('/users/username/check?username='+nick,b.token)).data.available,true);
  assert.equal((await call('/users/me/username',b.token,{username:'NICK'},'PATCH')).status,409);for(const nick of ['api','admin','ab','bad nickname','кириллица','12345678'])assert.equal((await call('/users/me/username',b.token,{username:nick},'PATCH')).status,400);
  assert.throws(()=>app.db.prepare('UPDATE users SET username=? WHERE id=?').run('NICK',b.user.id),/UNIQUE/);
@@ -17,7 +20,7 @@ test('user search: exact formatted phones, prefix usernames, exact-first order, 
  await call('/users/me/username',b.token,{username:'alex'},'PATCH');await call('/users/me/username',c.token,{username:'alexander'},'PATCH');
  for(const q of ['+7 (900) 111-22-34','79001112234']){const result=await call('/users/search?q='+encodeURIComponent(q),a.token);assert.equal(result.data.users.length,1);assert.equal(result.data.users[0].id,b.user.id);assert.equal(result.data.users[0].phone,undefined);}
  const prefix=await call('/users/search?q=alex',a.token);assert.deepEqual(prefix.data.users.map(u=>u.username),['alex','alexander']);assert.equal((await call('/users/search?q=@alex',a.token)).data.users[0].id,b.user.id);assert.equal((await call('/users/search?q=+7900111',a.token)).data.users.length,0);assert.equal((await call('/users/search?q=7900',a.token)).data.users.length,0);
- app.db.prepare('UPDATE users SET username=? WHERE id=?').run('79001119999',c.user.id);const d=await login('+79001119999');assert.equal(d.user.username,'79001119999_1');assert.equal((await login('+79001112234')).user.id,b.user.id);assert.equal((await login('+79001112234')).user.username,'alex');
+ app.db.prepare('UPDATE users SET username=? WHERE id=?').run('79001119999',c.user.id);const d=await login('+79001119999');assert.match(d.user.username,/^user_[a-z]{12}$/);assert.equal((await call('/users?q=79001119999',a.token)).data[0].id,d.user.id);assert.equal((await login('+79001112234')).user.id,b.user.id);assert.equal((await login('+79001112234')).user.username,'alex');
 });
 test('group topics: isolated histories and receipts, closed sending, permission policy, administrator management and parent membership cascade',async t=>{
  const {call,login}=await fixture(t),a=await login('+79001230001'),b=await login('+79001230002'),c=await login('+79001230003');
@@ -37,11 +40,11 @@ test('topic notification preferences are private and durable; mentions match who
  await call(`/groups/${g}/topics/${topic}/notifications`,b.token,{mode:'mentions'});assert.equal(topicNotification(app.db,topic,b.user.id,'Привет'),false);assert.equal(topicNotification(app.db,topic,b.user.id,'Привет @Alex!'),true);assert.equal(topicNotification(app.db,topic,b.user.id,'@alexander'),false);assert.equal((await call(`/groups/${g}/topics`,a.token)).data.topics[0].notification_mode,'inherit');
  await call(`/groups/${g}/topics/${topic}/notifications`,b.token,{mode:'none'});assert.equal(topicNotification(app.db,topic,b.user.id,'@alex'),false);assert.equal((await call(`/groups/${g}/topics/${topic}/notifications`,b.token,{mode:'wrong'})).status,400);
 });
-test('0.12 phone database upgrades aliases once, preserves IDs/sessions/topics and notification preferences after restart',async t=>{
+test('0.12 phone database preserves opaque aliases, IDs/sessions/topics and notification preferences after restart',async t=>{
  const dir=mkdtempSync(join(tmpdir(),'volna-public-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));const database=join(dir,'db');const legacy=new DatabaseSync(database);
  legacy.exec("CREATE TABLE users(id INTEGER PRIMARY KEY AUTOINCREMENT,username TEXT UNIQUE NOT NULL,name TEXT NOT NULL,phone TEXT UNIQUE NOT NULL);INSERT INTO users VALUES(1500000001,'u1234567890abcdef','Алексей','+79000000001');");legacy.close();
  let app=createApp({database}),base='';async function start(){await new Promise(r=>app.server.listen(0,'127.0.0.1',r));base=`http://127.0.0.1:${app.server.address().port}/api`;}await start();t.after(()=>app.close());
- assert.equal(app.db.prepare('SELECT username FROM users').get().username,'79000000001');assert.equal(app.db.prepare('SELECT id FROM users').get().id,1500000001);
+ assert.equal(app.db.prepare('SELECT username FROM users').get().username,'u1234567890abcdef');assert.equal(app.db.prepare('SELECT id FROM users').get().id,1500000001);
  // A subsequently chosen alias that happens to resemble the old format must never be replaced again.
  app.db.prepare('UPDATE users SET username=? WHERE id=?').run('uabcdef1234567890',1500000001);await app.close();app=createApp({database});await start();assert.equal(app.db.prepare('SELECT username FROM users').get().username,'uabcdef1234567890');
  const {createHash}=await import('node:crypto');const token='test-session',hash=createHash('sha256').update(token).digest('hex');app.db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(hash,1500000001,Date.now()+3600000);

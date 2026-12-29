@@ -26,12 +26,12 @@ test('геометрия, пустой экран, сообщение, меди�
  const last=page.locator('.message.outgoing').last();await expect(last).toContainText('Короткий текст');await expect(last.locator('.message-inline-meta time')).toBeVisible();const short=await last.boundingBox();expect(short.height).toBeLessThan(45);
  const editbox=await page.locator('.composer-surface').boundingBox(),sendbox=await page.locator('.composer>.mic-button').boundingBox();expect(sendbox.x).toBeGreaterThanOrEqual(editbox.x+editbox.width+6);await shot(page,'short-message');
  await page.locator('.messages').evaluate(el=>el.scrollTop=0);await expect(page.locator('.messages .image-open img').first()).toBeVisible();await expect(page.locator('.voice-wave i')).toHaveCount(48);await shot(page,'media');
- await sidebar(page);await openChat(page,'Дизайн Волны');await expect(page.getByRole('region',{name:'Опрос'})).toBeVisible();await shot(page,'group');
+ await sidebar(page);await openChat(page,'Дизайн VLN');await expect(page.getByRole('region',{name:'Опрос'})).toBeVisible();await shot(page,'group');
  expect(width>0).toBe(true);
 });
 
 test('меню, профиль, оформление, поиск, контекстное меню и эмодзи',async({page})=>{
- await menu(page);await shot(page,'main-menu');await page.getByRole('button',{name:'Внешний вид',exact:true}).click();await expect(page.locator('.appearance-inline')).toBeVisible();await shot(page,'appearance');
+ await menu(page);await shot(page,'main-menu');await page.getByLabel('Ещё',{exact:true}).click();await page.getByRole('button',{name:'Внешний вид',exact:true}).click();await expect(page.locator('.appearance-inline')).toBeVisible();await shot(page,'appearance');
  await page.getByRole('button',{name:'Назад к настройкам',exact:true}).click();await expect(page.locator('.settings-account')).toBeVisible();await shot(page,'settings');await page.getByRole('button',{name:'Назад к чатам',exact:true}).click();
  await page.getByRole('textbox',{name:'Поиск пользователей и чатов'}).fill('Анна');await expect(page.getByRole('tablist',{name:'Результаты поиска'})).toBeVisible();await shot(page,'search');await page.getByRole('button',{name:'Закрыть поиск'}).click();
  await openChat(page);await page.getByRole('button',{name:'Информация о чате',exact:true}).click();await expect(page.locator('.info-panel')).toBeVisible();await shot(page,'profile');await page.getByRole('button',{name:'Закрыть информацию'}).click();
@@ -41,27 +41,32 @@ test('меню, профиль, оформление, поиск, контекс
 
 test('отправка, перенос строки, ответ, реакция, редактирование и удаление',async({page})=>{
  await openChat(page);const input=page.getByRole('textbox',{name:'Сообщение',exact:true});await input.fill('Первая строка');await input.press('Shift+Enter');await input.pressSequentially('Вторая строка');await page.getByRole('button',{name:'Отправить сообщение',exact:true}).click();
- let sent=page.locator('.message.outgoing').last();await expect(sent).toContainText('Первая строка\nВторая строка');await sent.click({button:'right'});await page.locator('.message-actions[open]').getByRole('button',{name:'Ответить',exact:true}).click();await expect(page.locator('.draft-context')).toContainText('Ответ');
+ let sent=page.locator('.message.outgoing').last();await expect(sent).toContainText('Первая строка\nВторая строка');await sent.click({button:'right'});await page.locator('.message-popup').getByRole('menuitem',{name:'Ответить',exact:true}).click();await expect(page.locator('.draft-context')).toContainText('Ответ');
  await input.fill('Ответ на сообщение');await page.getByRole('button',{name:'Отправить сообщение',exact:true}).click();sent=page.locator('.message.outgoing').last();await expect(sent.locator('.reply-quote')).toContainText('Первая строка');
- await sent.click({button:'right'});await page.locator('.message-actions[open]').getByRole('button',{name:'Реакция 👍',exact:true}).click();await expect(sent.locator('.reactions')).toContainText('👍');
- await sent.click({button:'right'});await page.locator('.message-actions[open]').getByRole('button',{name:'Редактировать',exact:true}).click();await input.fill('Исправленный ответ');await page.getByRole('button',{name:'Сохранить изменения',exact:true}).click();await expect(sent).toContainText('изменено');
- await sent.click({button:'right'});await page.locator('.message-actions[open]').getByRole('button',{name:'Удалить у всех',exact:true}).click();await page.getByRole('dialog',{name:'Удалить сообщение'}).getByRole('button',{name:'Удалить',exact:true}).click();await expect(sent).toContainText('Сообщение удалено');
+ await sent.click({button:'right'});await page.locator('.message-popup').getByRole('button',{name:'Реакция 👍',exact:true}).click();await expect(sent.locator('.reactions')).toContainText('👍');
+ await sent.click({button:'right'});await page.locator('.message-popup').getByRole('menuitem',{name:'Редактировать',exact:true}).click();await input.fill('Исправленный ответ');await page.getByRole('button',{name:'Сохранить изменения',exact:true}).click();await expect(sent).toContainText('изменено');
+ await sent.click({button:'right'});await page.locator('.message-popup').getByRole('menuitem',{name:'Удалить у всех',exact:true}).click();await page.getByRole('dialog',{name:'Удалить сообщение'}).getByRole('button',{name:'Удалить',exact:true}).click();await expect(sent).toContainText('Сообщение удалено');
 });
 
 test('папки создаются, переименовываются и удаляются; голос опроса меняется',async({page})=>{
- await menu(page);await page.getByRole('button',{name:'Настройки',exact:true}).click();await page.getByRole('button',{name:'Папки чатов',exact:true}).click();await page.getByRole('button',{name:'Создать папку'}).click();await page.getByLabel('Название папки').fill('Работа');await page.locator('.folder-chat-selection').getByText('Дизайн Волны',{exact:true}).click();await page.getByRole('button',{name:'Сохранить',exact:true}).click();
- await page.locator('.folder-setting-row>button').first().click();await page.getByLabel('Название папки').fill('Проект');await page.getByRole('button',{name:'Сохранить',exact:true}).click();await page.getByRole('button',{name:'Назад к настройкам',exact:true}).click();await page.getByRole('button',{name:'Назад к чатам',exact:true}).click();await page.getByRole('tab',{name:'Проект',exact:true}).click();await expect(page.locator('.chat-row')).toHaveCount(1);
- await openChat(page,'Дизайн Волны');const poll=page.locator('.poll-message');await poll.getByRole('button',{name:/Компактный/}).click();await expect(poll.getByRole('button',{name:/Компактный/})).toHaveAttribute('aria-pressed','true');await poll.getByRole('button',{name:/Стандартный/}).click();await expect(poll.getByRole('button',{name:/Компактный/})).toHaveAttribute('aria-pressed','false');await poll.getByRole('button',{name:'Отменить голос'}).click();await expect(poll.getByRole('button',{name:/Стандартный/})).toHaveAttribute('aria-pressed','false');
+ await menu(page);await page.getByRole('button',{name:'Настройки',exact:true}).click();await page.getByRole('button',{name:'Папки чатов',exact:true}).click();await page.getByRole('button',{name:'Создать папку'}).click();await page.getByLabel('Название',{exact:true}).fill('Работа');await page.locator('.folder-chat-selection').getByText('Дизайн VLN',{exact:true}).click();await page.getByRole('button',{name:'Сохранить',exact:true}).click();
+ await page.locator('.folder-setting-row>button').first().click();await page.getByLabel('Название',{exact:true}).fill('Проект');await page.getByRole('button',{name:'Сохранить',exact:true}).click();await page.getByRole('button',{name:'Назад к настройкам',exact:true}).click();await page.getByRole('button',{name:'Назад к чатам',exact:true}).click();await page.getByRole('tab',{name:'Проект',exact:true}).click();await expect(page.locator('.chat-row')).toHaveCount(1);
+ await openChat(page,'Дизайн VLN');const poll=page.locator('.poll-message');await poll.getByRole('button',{name:/Компактный/}).click();await expect(poll.getByRole('button',{name:/Компактный/})).toHaveAttribute('aria-pressed','true');await poll.getByRole('button',{name:/Стандартный/}).click();await expect(poll.getByRole('button',{name:/Компактный/})).toHaveAttribute('aria-pressed','false');await poll.getByRole('button',{name:'Отменить голос'}).click();await expect(poll.getByRole('button',{name:/Стандартный/})).toHaveAttribute('aria-pressed','false');
  await sidebar(page);await menu(page);await page.getByRole('button',{name:'Настройки',exact:true}).click();await page.getByRole('button',{name:'Папки чатов',exact:true}).click();await page.getByRole('button',{name:'Удалить папку Проект'}).click();await page.getByRole('button',{name:'Назад к настройкам',exact:true}).click();await page.getByRole('button',{name:'Назад к чатам',exact:true}).click();await expect(page.getByRole('tablist',{name:'Папки чатов'})).toHaveCount(0);
 });
 
 test('темы сохраняются, редактор без рамки, эмодзи вставляются и удаляются целиком',async({page})=>{
- await menu(page);await page.getByRole('button',{name:'Внешний вид',exact:true}).click();
+ await menu(page);await page.getByLabel('Ещё',{exact:true}).click();await page.getByRole('button',{name:'Внешний вид',exact:true}).click();
  await page.locator('.theme-presets').getByRole('button',{name:'Ночная',exact:true}).click();await expect(page.locator('html')).toHaveAttribute('data-theme','dark');
  expect(await page.evaluate(()=>JSON.parse(localStorage.getItem('volna.appearance')).accent)).toBe('#8774e1');
  await page.getByRole('button',{name:'Назад к настройкам',exact:true}).click();await page.getByRole('button',{name:'Назад к чатам',exact:true}).click();
  await openChat(page);const editor=page.getByRole('textbox',{name:'Сообщение',exact:true});await editor.fill('Привет ');await editor.focus();expect(await editor.evaluate(e=>getComputedStyle(e).outlineStyle)).toBe('none');
- await page.getByRole('button',{name:'Эмодзи',exact:true}).click();const panel=page.getByRole('region',{name:'Выбор эмодзи'});await expect(panel).toBeVisible();await panel.getByRole('button',{name:'Люди',exact:true}).click();await panel.getByLabel('Тон кожи эмодзи').selectOption('🏽');await panel.getByRole('button',{name:'да класс thumb yes 👍🏽',exact:true}).click();await expect(editor).toContainText('👍🏽');
+ await page.getByRole('button',{name:'Эмодзи',exact:true}).click();const panel=page.getByRole('region',{name:'Выбор эмодзи'});await expect(panel).toBeVisible();await panel.getByRole('button',{name:'Люди',exact:true}).click();
+ await panel.getByRole('button',{name:'Настроить эмодзи'}).click();
+ await panel.getByLabel('Тон кожи эмодзи').selectOption('🏽');
+ await panel.getByRole('button',{name:'Настроить эмодзи'}).click();
+ await panel.getByLabel('Найти эмодзи').fill('большой палец вверх');
+ await panel.getByRole('button',{name:'большой палец вверх 👍🏽',exact:true}).click();await expect(editor).toContainText('👍🏽');
  await panel.getByRole('button',{name:'Удалить предыдущий символ'}).click();await expect(editor).not.toContainText('👍');await expect(editor).toContainText('Привет');
  await panel.getByRole('button',{name:'Настроить эмодзи'}).click();await expect(panel.getByRole('button',{name:'Очистить недавние'})).toBeVisible();await panel.getByRole('button',{name:'Закрыть эмодзи'}).click();await expect(panel).toHaveCount(0);
 });

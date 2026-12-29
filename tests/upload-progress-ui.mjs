@@ -13,8 +13,8 @@ const vite=await createServer({root,server:{host:'127.0.0.1',port:5186,strictPor
 try{
  await mkdir('work/upload-reference',{recursive:true});
  for(const desktop of [false,true]){
-  const context=await browser.newContext({viewport:{width:1100,height:800}});await context.addInitScript(({session,desktop})=>{window.__session=session;if(desktop)window.volnaDesktop={platform:'win32',onShortcut:()=>()=>{},onOpenChat:()=>()=>{},onShowCall:()=>()=>{},onUpdate:()=>()=>{},unreadCount:async()=>{},notifyMessage:async()=>{},callState:async()=>{},notificationStatus:async()=>({systemEnabled:true}),loadSession:async()=>null};},{session:alice,desktop});
-  const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(45000);await page.goto('http://localhost:5186/qa-upload.html');await page.getByRole('button',{name:'Позже',exact:true}).click({timeout:3000}).catch(()=>{});await page.locator('.chat-row').filter({hasText:'uploadbob'}).click();
+  const context=await browser.newContext({viewport:{width:1100,height:800}});await context.addInitScript(({session,desktop})=>{window.__session=session;localStorage.setItem('volna.notification.onboarding.done','true');if(desktop)window.volnaDesktop={platform:'win32',onShortcut:()=>()=>{},onOpenChat:()=>()=>{},onShowCall:()=>()=>{},onUpdate:()=>()=>{},unreadCount:async()=>{},notifyMessage:async()=>{},callState:async()=>{},notificationStatus:async()=>({systemEnabled:true}),loadSession:async()=>null};},{session:alice,desktop});
+  const page=await context.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(45000);await page.goto('http://localhost:5186/qa-upload.html');await page.locator('.chat-row').filter({hasText:'uploadbob'}).click();
   const cdp=await context.newCDPSession(page);await cdp.send('Network.enable');
   await cdp.send('Network.emulateNetworkConditions',{offline:false,latency:10,downloadThroughput:8*1024*1024,uploadThroughput:256*1024});
   let uploads=0,failUpload=false,failMessage=false;page.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith('/uploads'))uploads++;});

@@ -697,7 +697,7 @@ object NativeCalls {
                 val epoch=call.restartGeneration
                 if(disconnectedAt>0&&!call.reconnecting){val updated=withContext(Dispatchers.IO){api.callProtocol(token,device,call.id,"ice-restart",JSONObject())};checkVersion(version);updateProtocolCall(updated);return@launch}
                 if(call.restartRequested&&!call.incoming&&pendingRestart==null&&pc.signalingState()==PeerConnection.SignalingState.STABLE){
-                    setDescription(pc,createDescription(pc,true,restart=true),true);gather(pc);checkVersion(version)
+                    setDescription(pc,createDescription(pc,true,restart=true),true);gather(pc, restarting = true);checkVersion(version)
                     pendingRestart=JSONObject().put("description",localDescription(pc)).put("restart_generation",epoch)
                 }
                 val pending=pendingRestart
@@ -706,7 +706,7 @@ object NativeCalls {
                     pendingRestart=null
                 }
                 if(epoch>appliedRestart){
-                    if(call.incoming&&call.offer!=null){if(pendingAnswer?.optInt("restart_generation",-1)!=epoch){setDescription(pc,call.offer,false);setDescription(pc,createDescription(pc,false),true);gather(pc);checkVersion(version);pendingAnswer=JSONObject().put("description",localDescription(pc)).put("restart_generation",epoch)};val response=pendingAnswer?:return@launch;val updated=withContext(Dispatchers.IO){api.callProtocol(token,device,call.id,"answer",response)};checkVersion(version);updateProtocolCall(updated);appliedRestart=epoch;pendingAnswer=null}
+                    if(call.incoming&&call.offer!=null){if(pendingAnswer?.optInt("restart_generation",-1)!=epoch){setDescription(pc,call.offer,false);setDescription(pc,createDescription(pc,false),true);gather(pc, restarting = true);checkVersion(version);pendingAnswer=JSONObject().put("description",localDescription(pc)).put("restart_generation",epoch)};val response=pendingAnswer?:return@launch;val updated=withContext(Dispatchers.IO){api.callProtocol(token,device,call.id,"answer",response)};checkVersion(version);updateProtocolCall(updated);appliedRestart=epoch;pendingAnswer=null}
                     else if(!call.incoming&&call.answer!=null){setDescription(pc,call.answer,false);checkVersion(version);appliedRestart=epoch}
                     else return@launch
                 }
@@ -727,17 +727,20 @@ object NativeCalls {
         if (state.value.call != null) CallService.refresh()
     }
     private fun checkVersion(version: Int) { if (version != generation) throw CancellationException("Звонок отменён") }
-    private suspend fun gather(pc: PeerConnection) {
+    private suspend fun gather(pc: PeerConnection, restarting: Boolean = false) {
         val gatherStarted=SystemClock.elapsedRealtime()
         diagnosticStep("gather");NativeCallDiagnostics.step("Сбор сетевых кандидатов ICE")
         var lastCount=0
         var changed=gatherStarted
+        var restartPending = restarting
         while(peer===pc){
             val now=SystemClock.elapsedRealtime()
             val summary=nativeCandidateSummary(pc.localDescription?.description.orEmpty())
             val count=summary.optInt("relay_count")
             if(count!=lastCount){lastCount=count;changed=now}
-            val reason=nativeRelayGatherDecision(pc.iceGatheringState()==PeerConnection.IceGatheringState.COMPLETE,count,now-changed,now-gatherStarted)
+            val state = pc.iceGatheringState()
+            if (state != PeerConnection.IceGatheringState.COMPLETE) restartPending = false
+            val reason=nativeRelayGatherDecision(state==PeerConnection.IceGatheringState.COMPLETE,count,now-changed,now-gatherStarted,restartPending)
             if(reason!=null){diagnostic("rtc.gathered",summary.put("elapsed_ms",now-gatherStarted).put("gather_exit",reason));return}
             delay(40)
         }

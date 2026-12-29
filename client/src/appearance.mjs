@@ -1,5 +1,6 @@
 export const defaults={theme:'system',size:16,font:'system',density:'standard',radius:15,accent:'#3390ec',background:'pattern',backgroundColor:'#dfe9dc',animations:true,avatars:false,time:'always',themeVariant:'system',timeFormat:'24',blur:false,powerSaving:false};
 export const fonts={system:'Roboto, -apple-system, "Segoe UI", sans-serif',neutral:'Arial, Helvetica, sans-serif',compact:'Tahoma, Verdana, sans-serif'};
+/** @param {Partial<typeof defaults>} [value] */
 export function normalizeAppearance(value={}){
  const v=value&&typeof value==='object'?value:{};
  const variantThemes={day:'light',night:'dark',light:'light',tinted:'dark',system:'system'};

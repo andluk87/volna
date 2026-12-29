@@ -1,4 +1,4 @@
-import {topicNotification} from './topics.mjs';
+import {topicNotification,topicNotificationMode} from './topics.mjs';
 import webpush from 'web-push';
 import {createHash,ECDH} from 'node:crypto';
 const fail=(status,message)=>Object.assign(new Error(message),{status});
@@ -37,9 +37,10 @@ export function notifications({callLog=()=>{},db,auth,body,json,contactDisplay=(
   if(job.kind==='message'&&db.prepare('SELECT muted FROM chat_preferences WHERE user_id=? AND chat_id=?').get(row.user_id,job.chat_id)?.muted){remove(job.id);return;}
   let silent=false;let title='VLN',text=job.kind==='call'?'Входящий аудиозвонок. Откройте VLN, чтобы ответить.':'Новое сообщение';
   if(job.kind==='message'){
-   const m=db.prepare('SELECT m.*,u.name FROM messages m JOIN users u ON u.id=m.sender_id WHERE m.id=? AND m.chat_id=?').get(job.message_id,job.chat_id);
+   const m=db.prepare(`SELECT m.*,u.name FROM messages m JOIN users u ON u.id=m.sender_id JOIN chats c ON c.id=m.chat_id
+    WHERE m.id=? AND m.chat_id=? AND c.admin_deleted=0 AND c.topic_deleted=0`).get(job.message_id,job.chat_id);
    if(!m||m.deleted_at||member.last_read>=m.id||!topicNotification(db,job.chat_id,row.user_id,m.text,m.reply_to)){remove(job.id);return;}
-   silent=m.silent===1;
+   silent=m.silent===1||topicNotificationMode(db,job.chat_id,row.user_id)==='silent';
    if(row.preview){const chat=db.prepare(`SELECT c.kind,CASE WHEN c.parent_id IS NOT NULL THEN (SELECT title FROM chats WHERE id=c.parent_id)||' › '||c.title ELSE c.title END AS title FROM chats c WHERE c.id=?`).get(job.chat_id);title=chat.kind==='direct'?contactDisplay(row.user_id,m.sender_id,m.name):chat.title;text=m.text?.slice(0,160)||'Новое вложение';}
   }
   if(job.kind==='call')callLog('call.push_attempt',{call_id:job.topic.slice(5),user_id:row.user_id});

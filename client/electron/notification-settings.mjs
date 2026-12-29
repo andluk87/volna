@@ -1,4 +1,5 @@
 export const notificationDefaults={enabled:true,allAccounts:true,showName:true,showText:true,trayFlash:true,sound:true,volume:100,direct:true,groups:true,channels:true,reactions:true,mutedBadge:true,mutedFolderBadge:true,countMessages:true,useNative:false,respectFocus:false,corner:'bottom-right',stackLimit:5};
+/** @param {Partial<typeof notificationDefaults> & {preview?: boolean}} [value] */
 export function normalizeNotificationSettings(value={}) {
  const v=value&&typeof value==='object'?value:{},result={...notificationDefaults};
  for(const key of Object.keys(result))if(typeof result[key]==='boolean')result[key]=typeof v[key]==='boolean'?v[key]:result[key];

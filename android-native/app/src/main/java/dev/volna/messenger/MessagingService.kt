@@ -149,26 +149,24 @@ class MessagingService : Service() {
     }
 
     private fun deliverReceipts(stream: AccountStream) {
-        var synced = -1
+        val recovery = NativeDeliveryRecovery()
         while (current(stream)) {
+            var more = false
             try {
-                val syncVersion = stream.receiptSyncVersion
-                if (syncVersion != synced) {
-                    // Recover missed messages after a stream reconnect, independently of Activity/call UI.
-                    val chats = api.chats(stream.token)
-                    for (chat in chats.filter { it.unread > 0 }) {
-                        if (!current(stream)) return
-                        try {
-                            val rows = api.messages(stream.token, chat.id)
-                            val existing = cache.messages(stream.userId, chat.id)
-                            cache.saveMessages(stream.userId, chat.id, (existing.filter { old -> rows.none { it.id == old.id } } + rows).distinctBy { it.id }.sortedBy { it.id }.takeLast(1000))
-                            rows.filter { it.senderId != stream.userId }.maxOfOrNull { it.id }?.let { stream.receipts.received(chat.id, it) }
-                        } catch (problem: NativeApiException) {
-                            if (problem.status !in listOf(400, 403, 404)) throw problem
-                        }
+                more = recovery.step(
+                    stream.receiptSyncVersion,
+                    unread = { api.chats(stream.token).filter { it.unread > 0 }.map { it.id } },
+                    recover = { chat ->
+                        if (!current(stream)) return@step
+                        val rows = api.messages(stream.token, chat)
+                        if (!current(stream)) return@step
+                        val existing = cache.messages(stream.userId, chat)
+                        cache.saveMessages(stream.userId, chat, (existing.filter { old -> rows.none { it.id == old.id } } + rows).distinctBy { it.id }.sortedBy { it.id }.takeLast(1000))
+                        rows.filter { it.senderId != stream.userId }.maxOfOrNull { it.id }?.let { stream.receipts.received(chat, it) }
                     }
-                    synced = syncVersion
-                }
+                )
+            } catch (_: Exception) { /* A failed list refresh must not block live receipts. */ }
+            try {
                 for ((chat, message) in stream.receipts.snapshot()) {
                     if (!current(stream)) return
                     try {
@@ -180,6 +178,7 @@ class MessagingService : Service() {
                     } catch (_: Exception) { /* Retry this chat without losing other receipts. */ }
                 }
             } catch (_: Exception) { /* Keep pending receipts for the next attempt. */ }
+            if (more) continue
             try { Thread.sleep(1500) } catch (_: InterruptedException) { break }
         }
     }
@@ -224,6 +223,10 @@ class MessagingService : Service() {
             if (type.startsWith("call.") || type.startsWith("rtc.")) { NativeCalls.wake(token); streams[userId]?.callsWorker?.interrupt(); return }
             if (type == "ready") { streams[userId]?.let { it.receiptSyncVersion++ }; signals.tryEmit(NativeSessionSignal(userId, "connected", 0, 0)); return }
             if (type in listOf("read", "delivered")) { signals.tryEmit(NativeSessionSignal(userId, type, event.optLong("chat_id"), 0)); return }
+            if (type == "removed" || type == "history-cleared") {
+                val chatId = event.optLong("chat_id")
+                if (chatId > 0) runCatching { cache.saveMessages(userId, chatId, emptyList()) }
+            }
             if (type in listOf("profile","profile-posts","topics","community","removed","chats","history-cleared")) { if(type=="profile" && event.optLong("user_id")==userId) runCatching { val user=api.me(token);NativeAccounts.remember(this,user,token);cache.saveMe(user) };signals.tryEmit(NativeSessionSignal(userId,type,event.optLong("chat_id"),event.optLong("user_id"),event.optBoolean("deleted")));return }
             if (type !in listOf("message", "message-update")) return
             val message = event.optJSONObject("message") ?: return

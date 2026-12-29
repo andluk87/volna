@@ -1,3 +1,8 @@
+import {clearOutgoing} from './outgoing.mjs';
+function removeLocalMessages(id){
+ try{sessionStorage.removeItem('volna.drafts.v1.'+id);sessionStorage.removeItem('volna.drafts.imported.'+id);}catch{}
+ clearOutgoing(id).catch(()=>{});
+}
 import {API} from './api.js';
 let current=null,restoring=null;
 const sessionChannel=typeof window!=='undefined'&&typeof window.BroadcastChannel==='function'?new window.BroadcastChannel('volna.sessions'):null;
@@ -18,7 +23,7 @@ export async function saveSession(result,select=true,announce=true){
 }
 export async function selectAccount(id){const result=sessions.get(id);if(!result)throw Error('Аккаунт недоступен');const value=window.volnaDesktop&&result.expires>Date.now()?result:await refreshAccount(id,true,true);if(!value)throw Error('Войдите в этот аккаунт заново');await saveSession(value);return value;}
 export function clearStoredSession(){
- const id=current?.user?.id;diagnostic('renderer-logout',id);current=null;legacyCleanup();if(id){sessions.delete(id);sessionChannel?.postMessage({type:'removed',id});for(const [token,owner] of aliases)if(owner===id)aliases.delete(token);}
+ const id=current?.user?.id;diagnostic('renderer-logout',id);current=null;legacyCleanup();if(id){sessions.delete(id);removeLocalMessages(id);sessionChannel?.postMessage({type:'removed',id});for(const [token,owner] of aliases)if(owner===id)aliases.delete(token);}
  if(window.volnaDesktop?.saveAccounts)persist(id?[id]:[]).catch(()=>{});else window.volnaDesktop?.clearSession().catch(()=>{});
  fetch(API+'/api/auth/clear',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify(id?{account_id:id}:{})}).catch(()=>{});accountsChanged();
 }
@@ -31,7 +36,7 @@ export async function refreshAccount(id,throwNetwork=false,select=false,failedTo
   if(failedToken&&existing?.token&&existing.token!==failedToken)return existing;
   const native=window.volnaDesktop?.refreshSession&&existing?.token?await window.volnaDesktop.refreshSession({accountId:id,token:failedToken||existing.token}):null;
   const response=native?{status:native.status,ok:native.status===200,json:async()=>native.session}:await fetch(API+'/api/auth/refresh',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify({... (refresh?{refresh_token:refresh}:{}),...(id?{account_id:id}:{}),select:select||current?.user?.id===id||!current})});
-  if(response.status===401){const latest=sessions.get(id);if(latest?.token&&latest.token!==existing?.token)return latest;if(id){diagnostic('renderer-removed',id);sessions.delete(id);await persist([id]);accountsChanged();}return null;}if(!response.ok)throw Error('Не удалось обновить сеанс. Повторите подключение.');
+  if(response.status===401){const latest=sessions.get(id);if(latest?.token&&latest.token!==existing?.token)return latest;if(id){diagnostic('renderer-removed',id);sessions.delete(id);removeLocalMessages(id);await persist([id]);accountsChanged();}return null;}if(!response.ok)throw Error('Не удалось обновить сеанс. Повторите подключение.');
   const result=await response.json(),latest=sessions.get(id);
   if(id&&existing&&!latest)return null; // Explicit logout must win over a late refresh.
   if(latest&&latest!==existing&&latest.expires>=result.expires)return latest;
@@ -74,4 +79,4 @@ export async function sessionFetch(url,options={},transport=fetch){
  throw Object.assign(Error('Сеанс обновляется. Повторите запрос через несколько секунд.'),{status:503,code:'SESSION_RETRY_REQUIRED'});
 }
 
-sessionChannel?.addEventListener('message',event=>{if(event.data?.type==='removed'&&Number.isSafeInteger(event.data.id)){const id=event.data.id;sessions.delete(id);for(const [token,owner] of aliases)if(owner===id)aliases.delete(token);if(current?.user?.id===id){current=null;window.dispatchEvent(new CustomEvent('volna-account-removed',{detail:id}));}accountsChanged();return;}const result=event.data?.result;if(event.data?.type!=='session'||!Number.isSafeInteger(result?.user?.id)||!/^[A-Za-z0-9_-]{43}$/.test(result?.token)||!Number.isSafeInteger(result.expires))return;const existing=sessions.get(result.user.id);if(existing?.expires>result.expires)return;saveSession(result,false,false).catch(()=>{});});
+sessionChannel?.addEventListener('message',event=>{if(event.data?.type==='removed'&&Number.isSafeInteger(event.data.id)){const id=event.data.id;sessions.delete(id);removeLocalMessages(id);for(const [token,owner] of aliases)if(owner===id)aliases.delete(token);if(current?.user?.id===id){current=null;window.dispatchEvent(new CustomEvent('volna-account-removed',{detail:id}));}accountsChanged();return;}const result=event.data?.result;if(event.data?.type!=='session'||!Number.isSafeInteger(result?.user?.id)||!/^[A-Za-z0-9_-]{43}$/.test(result?.token)||!Number.isSafeInteger(result.expires))return;const existing=sessions.get(result.user.id);if(existing?.expires>result.expires)return;saveSession(result,false,false).catch(()=>{});});

@@ -16,16 +16,16 @@ export function useAppearance(){
 }
 export const appearancePages={main:'Внешний вид',background:'Фон для чатов',color:'Выбрать цвет',power:'Энергосбережение'};
 
-function Section({title,children,className=''}){
+function Section({title=undefined,children,className=''}){
  return <section className={'wk-section '+className}>{title&&<h3>{title}</h3>}{children}</section>;
 }
-function Row({icon,label,value,onClick}){
+function Row({icon,label,value=undefined,onClick}){
  return <button type="button" className="wk-row" aria-label={label} onClick={onClick}>{icon&&<Icon name={icon}/>}<span>{label}</span>{value&&<small>{value}</small>}</button>;
 }
-function Radio({name,value,checked,onChange,label,subtitle}){
+function Radio({name,value,checked,onChange,label,subtitle=undefined}){
  return <label className={'wk-radio-row'+(subtitle?' with-subtitle':'')}><input type="radio" name={name} value={value} checked={checked} onChange={onChange}/><span className="wk-radio-mark"/><span className="wk-radio-copy"><span>{label}</span>{subtitle&&<small>{subtitle}</small>}</span></label>;
 }
-function Toggle({label,subtitle,checked,onChange,disabled=false}){
+function Toggle({label,subtitle=undefined,checked,onChange,disabled=false}){
  return <label className={'wk-toggle-row'+(disabled?' disabled':'')}><span>{label}{subtitle&&<small>{subtitle}</small>}</span><input type="checkbox" role="switch" aria-label={label} checked={checked} onChange={e=>onChange(e.target.checked)} disabled={disabled}/><span className="wk-switch"/></label>;
 }
 function Range({label,value,min,max,onChange}){
@@ -37,7 +37,7 @@ function ThemeTiles({settings,onChange}){
 function Preview({settings}){
  return <div className="appearance-preview wk-preview" aria-label="Предпросмотр оформления"><div className="preview-messages"><article className="message incoming"><span className="preview-avatar">{settings.avatars&&<Avatar name="Анна" id={2}/>}</span><div className="message-text">Привет! Как тебе новый вид VLN?</div><span className="message-meta">{formatTime('2026-10-09T12:40:00',settings.timeFormat)}</span></article><article className="message outgoing"><div className="message-text">Всё важное под рукой.</div><span className="message-meta">{formatTime('2026-10-09T12:41:00',settings.timeFormat)} <Icon name="check"/></span></article><article className="message incoming media-voice"><AudioPlayer url="./appearance-sample.wav" name="Пример аудио" voice/></article></div></div>;
 }
-export default function Appearance({settings,onChange,onClose,saveError,inline=false,page:controlledPage,onNavigate}){
+export default function Appearance({settings,onChange,onClose=undefined,saveError,inline=false,page:controlledPage=undefined,onNavigate=undefined}){
  const [localPage,setLocalPage]=useState('main'),[wallpaperError,setWallpaperError]=useState('');
  const page=controlledPage??localPage,navigate=onNavigate??setLocalPage;
  const upload=React.useRef(null),content=React.useRef(null);

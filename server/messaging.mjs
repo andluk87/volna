@@ -14,13 +14,14 @@ export function messaging({db,uploads,member,broadcast,userById,json,body,transc
   mkdirSync(uploads,{recursive:true});
   db.exec('CREATE TABLE IF NOT EXISTS chat_visibility(user_id INTEGER NOT NULL REFERENCES users(id),chat_id INTEGER NOT NULL REFERENCES chats(id),hidden_before INTEGER NOT NULL DEFAULT 0,deleted INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(user_id,chat_id))');
   const cutoff=(chat,uid)=>db.prepare('SELECT hidden_before FROM chat_visibility WHERE user_id=? AND chat_id=?').get(uid,chat)?.hidden_before||0;
-  const visibleHydrate=(row,uid)=>{
-    const result=hydrate(row,{serviceContent:true});if(!result?.reply)return result;
+  const visibleReply=(result,uid,hidden)=>{
+    if(!result?.reply)return result;
     const sourceChat=result.reply.chat_id;
-    if(sourceChat===row.chat_id&&result.reply.id<=cutoff(sourceChat,uid))return {...result,reply:null,reply_to:null,reply_quote:null};
-    const accessible=!!db.prepare('SELECT 1 FROM members m JOIN chats c ON c.id=m.chat_id WHERE m.chat_id=? AND m.user_id=? AND c.admin_deleted=0').get(sourceChat,uid)&&result.reply.id>cutoff(sourceChat,uid);
+    if(sourceChat===result.chat_id&&result.reply.id<=(hidden??cutoff(sourceChat,uid)))return {...result,reply:null,reply_to:null,reply_quote:null};
+    const accessible=sourceChat===result.chat_id||!!db.prepare('SELECT 1 FROM members m JOIN chats c ON c.id=m.chat_id WHERE m.chat_id=? AND m.user_id=? AND c.admin_deleted=0 AND c.topic_deleted=0').get(sourceChat,uid)&&result.reply.id>cutoff(sourceChat,uid);
     return {...result,reply:{...result.reply,can_jump:accessible&&!result.reply.deleted}};
   };
+  const visibleHydrate=(row,uid)=>visibleReply(hydrate(row,{serviceContent:true}),uid);
   // Additive migration: safe for the original 0.1 database and repeated starts.
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -38,6 +39,9 @@ export function messaging({db,uploads,member,broadcast,userById,json,body,transc
   db.prepare('UPDATE messages SET transcript=NULL WHERE transcript IS NOT NULL').run();
   if(db.prepare('PRAGMA user_version').get().user_version<6)db.exec('PRAGMA user_version=6');
   db.function('casefold',{deterministic:true},value=>String(value||'').toLocaleLowerCase('ru-RU'));
+  const searchMatch=`(instr(casefold(m.text),casefold(?))>0 OR (m.attachment_id IS NOT NULL AND EXISTS(
+    SELECT 1 FROM attachments a WHERE a.id=m.attachment_id AND a.admin_blocked=0 AND instr(casefold(a.name),casefold(?))>0
+  )))`;
   const permission=(chat,uid)=>{
     member(chat,uid);
     return db.prepare('SELECT c.kind,c.posting_policy,c.topic_closed,c.admin_locked,COALESCE((SELECT admin_locked FROM chats WHERE id=c.parent_id),0) AS parent_locked,m.role FROM chats c JOIN members m ON m.chat_id=c.id WHERE c.id=? AND m.user_id=?').get(chat,uid);
@@ -79,6 +83,7 @@ export function messaging({db,uploads,member,broadcast,userById,json,body,transc
     if(text.length>4000||(!text.trim()&&!attachment))throw error(400,'Введите текст до 4000 символов или прикрепите файл');
     if(reply){const quoted=get(reply);if(!quoted||quoted.deleted_at||quoted.id<=cutoff(quoted.chat_id,uid)||(!quote&&quoted.chat_id!==chat))throw error(400,'Сообщение для ответа недоступно');member(quoted.chat_id,uid);if(quote&&!validQuote(quoted.text,quote))throw error(400,'Цитата не совпадает с исходным сообщением');}
     if(attachment){const file=db.prepare('SELECT * FROM attachments WHERE id=?').get(attachment);
+      if(!file&&!source&&!expression)throw Object.assign(error(404,'Файл не найден'),{code:'UPLOAD_EXPIRED'});
       if(!file||file.admin_blocked)throw error(404,'Файл не найден');
       if(!source&&!expression&&(file.owner_id!==uid||!scheduledReuse&&(db.prepare('SELECT 1 FROM messages WHERE attachment_id=?').get(attachment)||db.prepare('SELECT 1 FROM scheduled_files WHERE file=?').get(attachment))))throw error(403,'Файл уже отправлен или принадлежит другому пользователю');
     }
@@ -91,8 +96,25 @@ export function messaging({db,uploads,member,broadcast,userById,json,body,transc
     if(!source)for(const id of new Set(entities.map(e=>e.id)))expressions()?.usage(uid,id,true);
     return {row:get(messageId),created:true};
   }
-  const scheduled=scheduledMessages({db,member,canPublish,isOnline,canSeePresence,publish:(users,event)=>{if(event.scheduledDelivery)broadcast(event.message.chat_id,{type:'message',message:event.message});else publish(users,event);},send:(chat,uid,data,options={})=>{
-   const ids=data.attachment_ids||[data.attachment_id||null],messages=[];for(let i=0;i<ids.length;i++){const result=insert(chat,uid,{...data,attachment_ids:undefined,attachment_id:ids[i],text:i===0?data.text:'',emoji_entities:i===0?data.emoji_entities:[],client_id:ids.length>1?data.client_id+'-'+i:data.client_id},{scheduledReuse:options.reuse});if(ids.length>1)db.prepare('UPDATE messages SET album_id=? WHERE id=?').run(uid+':'+data.client_id,result.row.id);if(result.created)messages.push(hydrate(get(result.row.id)));}return messages;
+  // Deleted messages retain attachment metadata. Their bytes can be freed only
+  // once the last live reference, including a scheduled repeat, is gone.
+  function releaseDeletedAttachment(id){
+    if(!id||!db.prepare('SELECT 1 FROM messages WHERE attachment_id=? AND deleted_at IS NOT NULL').get(id))return;
+    if(expressions()?.fileUsed(id)||db.prepare('SELECT 1 FROM messages WHERE attachment_id=? AND deleted_at IS NULL').get(id)
+      ||db.prepare('SELECT 1 FROM scheduled_files WHERE file=?').get(id)
+      ||db.prepare('SELECT 1 FROM profile_posts WHERE attachment_id=? AND deleted=0').get(id)
+      ||db.prepare('SELECT 1 FROM users WHERE avatar_id=?').get(id))return;
+    try{unlinkSync(join(uploads,id));}catch(e){if(e.code!=='ENOENT'){console.error('Attachment cleanup failed',e.code);return;}}
+    db.prepare('UPDATE attachments SET size=0 WHERE id=?').run(id);
+  }
+  const scheduled=scheduledMessages({db,member,canPublish,isOnline,canSeePresence,releaseDeletedAttachment,publish:(users,event)=>{if(event.scheduledDelivery)broadcast(event.message.chat_id,{type:'message',message:event.message});else publish(users,event);},send:(chat,uid,data,options={})=>{
+   const ids=data.attachment_ids||[data.attachment_id||null],messages=[];
+   for(let i=0;i<ids.length;i++){
+     const result=insert(chat,uid,{...data,attachment_ids:undefined,attachment_id:ids[i],text:i===0?data.text:'',emoji_entities:i===0?data.emoji_entities:[],effect:i===0?data.effect:undefined,client_id:ids.length>1?data.client_id+'-'+i:data.client_id},{scheduledReuse:options.reuse});
+     if(ids.length>1)db.prepare('UPDATE messages SET album_id=? WHERE id=?').run(uid+':'+data.client_id,result.row.id);
+     if(result.created)messages.push(hydrate(get(result.row.id)));
+   }
+   return messages;
   }});
   const cleanupUnused=()=>{
     // Startup must initialize expressions before collecting unreferenced files.
@@ -124,9 +146,11 @@ export function messaging({db,uploads,member,broadcast,userById,json,body,transc
     if(path==='/api/search/messages'&&method==='GET'){
       const q=(url.searchParams.get('q')||'').trim().slice(0,200),before=Number(url.searchParams.get('before')||Number.MAX_SAFE_INTEGER);
       if(!Number.isSafeInteger(before)||before<1)throw error(400,'Некорректный курсор');
-      const rows=q.length<2?[]:db.prepare(`SELECT m.* FROM messages m JOIN members c ON c.chat_id=m.chat_id
-        WHERE c.user_id=? AND m.id>COALESCE((SELECT hidden_before FROM chat_visibility WHERE user_id=c.user_id AND chat_id=m.chat_id),0) AND m.id<? AND m.deleted_at IS NULL AND instr(casefold(m.text),casefold(?))>0
-        ORDER BY m.id DESC LIMIT 50`).all(uid,before,q);
+      const rows=q.length<2?[]:db.prepare(`SELECT m.* FROM messages m JOIN members me ON me.chat_id=m.chat_id
+        JOIN chats c ON c.id=m.chat_id LEFT JOIN chat_visibility v ON v.chat_id=c.id AND v.user_id=me.user_id
+        WHERE me.user_id=? AND c.admin_deleted=0 AND c.topic_deleted=0 AND m.id>COALESCE(v.hidden_before,0) AND m.id<? AND m.deleted_at IS NULL
+          AND ${searchMatch}
+        ORDER BY m.id DESC LIMIT 50`).all(uid,before,q,q);
       json(res,200,rows.map(row=>visibleHydrate(row,uid)));return true;
     }
     if(path==='/api/uploads'&&method==='POST'){
@@ -170,7 +194,8 @@ export function messaging({db,uploads,member,broadcast,userById,json,body,transc
       const post=db.prepare('SELECT 1 FROM profile_posts p JOIN users u ON u.id=p.user_id WHERE p.attachment_id=? AND p.deleted=0 AND u.admin_blocked=0 AND (p.archived=0 OR p.user_id=?) LIMIT 1').get(id,uid);
       const avatar=db.prepare('SELECT 1 FROM users WHERE avatar_id=? AND avatar_hidden=0').get(id);
       if(expressions()?.blockedFile(id))throw error(404,'Эмодзи заблокирован');
-      if(!file||file.admin_blocked||(!accessible&&!avatar&&!post&&!expressions()?.fileAccessible(id,uid)&&!(file.owner_id===uid&&!attached)))throw error(404,'Файл недоступен');
+      const ownUpload=file?.owner_id===uid&&(!attached||db.prepare('SELECT 1 FROM scheduled_files WHERE file=?').get(id));
+      if(!file||file.admin_blocked||(!accessible&&!avatar&&!post&&!expressions()?.fileAccessible(id,uid)&&!ownUpload))throw error(404,'Файл недоступен');
       let bytes;try{bytes=readFileSync(join(uploads,id));}catch{throw error(404,'Файл отсутствует в хранилище');}
       res.writeHead(200,{'Content-Type':file.mime,'Content-Length':bytes.length,'Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`,'Cache-Control':'private, no-store','Content-Security-Policy':"default-src 'none'; sandbox"});res.end(bytes);return true;
     }
@@ -201,20 +226,22 @@ export function messaging({db,uploads,member,broadcast,userById,json,body,transc
       const key=uid+':'+cid,previous=db.prepare('SELECT * FROM messages WHERE album_id=? ORDER BY id').all(key);
       if(previous.length){
         if(JSON.stringify(expressions()?.hydrateEntities(previous[0].id)||[])!==JSON.stringify(emoji)||previous.length!==ids.length||previous.some((m,i)=>m.chat_id!==chat||m.attachment_id!==ids[i]||m.text!==(i===0?text:'')||m.reply_to!==reply||(m.reply_quote||null)!==(data.reply_quote?JSON.stringify(replyQuote(data.reply_quote)):null)))throw error(409,'Идентификатор альбома уже использован');
-        json(res,200,previous.map(hydrate));return true;
+        if(previous[0].id<=cutoff(chat,uid))throw Object.assign(error(409,'Альбом относится к очищенной истории. Отправьте его заново'),{code:'HISTORY_CLEARED'});
+        json(res,200,previous.map(row=>visibleHydrate(row,uid)));return true;
       }
       const rows=[];db.exec('BEGIN IMMEDIATE');
       try{
         for(let i=0;i<ids.length;i++){
           const file=db.prepare('SELECT mime FROM attachments WHERE id=?').get(ids[i]);
-          if(!file||!file.mime.match(/^(image|video)\//))throw error(400,'В альбоме могут быть только фото и видео');
+          if(!file)throw Object.assign(error(400,'Файл не найден'),{code:'UPLOAD_EXPIRED'});
+          if(!file.mime.match(/^(image|video)\//))throw error(400,'В альбоме могут быть только фото и видео');
           const result=insert(chat,uid,{client_id:cid+'-'+i,text:i===0?rawText:'',emoji_entities:i===0?data.emoji_entities:[],silent:data.silent,effect:i===0?data.effect:undefined,attachment_id:ids[i],reply_to:reply,reply_quote:data.reply_quote});
           if(!result.created)throw error(409,'Идентификатор уже использован');
           db.prepare('UPDATE messages SET album_id=? WHERE id=?').run(key,result.row.id);rows.push(get(result.row.id));
         }
         db.exec('COMMIT');
       }catch(e){db.exec('ROLLBACK');throw e;}
-      const result=rows.map(hydrate);for(const message of result)broadcast(chat,{type:'message',message});json(res,201,result);return true;
+      const result=rows.map(hydrate);for(const message of result)broadcast(chat,{type:'message',message});json(res,201,result.map(message=>visibleReply(message,uid)));return true;
     }
     const messages=path.match(/^\/api\/chats\/(\d+)\/(messages|pins|search|media)$/);
     if(messages){
@@ -228,7 +255,12 @@ export function messaging({db,uploads,member,broadcast,userById,json,body,transc
           const before=Number(url.searchParams.get('before')||Number.MAX_SAFE_INTEGER);if(!Number.isSafeInteger(before)||before<1)throw error(400,'Некорректный курсор');
           const after=Number(url.searchParams.get('after')||0);if(!Number.isSafeInteger(after)||after<0)throw error(400,'Некорректный курсор');
           const q=(url.searchParams.get('q')||'').trim().slice(0,200);
-          const rows=db.prepare(`SELECT m.* FROM messages m JOIN chats c ON c.id=m.chat_id JOIN members me ON me.chat_id=c.id AND me.user_id=? LEFT JOIN chat_visibility v ON v.chat_id=c.id AND v.user_id=? WHERE (c.id=? OR c.parent_id=?) AND c.topic_deleted=0 AND c.admin_deleted=0 AND m.id>COALESCE(v.hidden_before,0) AND m.id<? AND m.id>? AND m.deleted_at IS NULL AND (?='' OR instr(casefold(m.text),casefold(?))>0) ORDER BY m.id ${after?'ASC':'DESC'} LIMIT 50`).all(uid,uid,chat,chat,before,after,q,q);if(!after)rows.reverse();
+          const rows=db.prepare(`SELECT m.* FROM messages m JOIN chats c ON c.id=m.chat_id JOIN members me ON me.chat_id=c.id AND me.user_id=?
+            LEFT JOIN chat_visibility v ON v.chat_id=c.id AND v.user_id=?
+            WHERE (c.id=? OR c.parent_id=?) AND c.topic_deleted=0 AND c.admin_deleted=0 AND m.id>COALESCE(v.hidden_before,0)
+              AND m.id<? AND m.id>? AND m.deleted_at IS NULL AND (?='' OR ${searchMatch})
+            ORDER BY m.id ${after?'ASC':'DESC'} LIMIT 50`).all(uid,uid,chat,chat,before,after,q,q,q);
+          if(!after)rows.reverse();
           json(res,200,rows.map(row=>visibleHydrate(row,uid)));return true;
         }
         let rows;
@@ -243,7 +275,8 @@ export function messaging({db,uploads,member,broadcast,userById,json,body,transc
           }
           else if(action==='search'){
             const q=(url.searchParams.get('q')||'').trim().slice(0,200);
-            rows=q?db.prepare('SELECT m.* FROM messages m LEFT JOIN attachments a ON a.id=m.attachment_id WHERE m.chat_id=? AND m.id>? AND m.id<? AND m.deleted_at IS NULL AND (instr(casefold(m.text),casefold(?))>0 OR instr(casefold(COALESCE(a.name,\'\')),casefold(?))>0) ORDER BY m.id DESC LIMIT 50').all(chat,hidden,before,q,q):[];
+            rows=q?db.prepare(`SELECT m.* FROM messages m WHERE m.chat_id=? AND m.id>? AND m.id<? AND m.deleted_at IS NULL
+              AND ${searchMatch} ORDER BY m.id DESC LIMIT 50`).all(chat,hidden,before,q,q):[];
           }else if(url.searchParams.has('around')){
             const around=Number(url.searchParams.get('around'));
             if(!Number.isSafeInteger(around)||around<=hidden||!db.prepare('SELECT 1 FROM messages WHERE id=? AND chat_id=?').get(around,chat))throw error(404,'Сообщение не найдено');
@@ -254,7 +287,7 @@ export function messaging({db,uploads,member,broadcast,userById,json,body,transc
       }
       if(action==='messages'&&method==='POST'){
         const data=await body(req);const result=insert(chat,uid,{text:data.text,client_id:data.client_id,attachment_id:data.attachment_id,reply_to:data.reply_to,reply_quote:data.reply_quote,expression_id:data.expression_id,emoji_entities:data.emoji_entities,poll:data.poll,checklist:data.checklist,silent:data.silent,effect:data.effect});
-        const message=hydrate(result.row);if(result.created)broadcast(chat,{type:'message',message});onMessage(result.row);json(res,result.created?201:200,message);return true;
+        const message=hydrate(result.row);if(result.created)broadcast(chat,{type:'message',message});onMessage(result.row);json(res,result.created?201:200,visibleReply(message,uid));return true;
       }
     }
     const messageMatch=path.match(/^\/api\/messages\/(\d+)(?:\/(edit|delete|react|pin|forward|transcribe|vote|check))?$/);
@@ -320,10 +353,7 @@ export function messaging({db,uploads,member,broadcast,userById,json,body,transc
           expressions()?.recordEntities(row.id,[]);
           db.prepare('DELETE FROM reactions WHERE message_id=?').run(row.id);db.prepare('DELETE FROM pins WHERE message_id=?').run(row.id);db.exec('COMMIT');
         }catch(e){db.exec('ROLLBACK');throw e;}
-        if(row.attachment_id&&!expressions()?.fileUsed(row.attachment_id)&&!db.prepare('SELECT 1 FROM messages WHERE attachment_id=? AND deleted_at IS NULL').get(row.attachment_id)&&!db.prepare('SELECT 1 FROM users WHERE avatar_id=?').get(row.attachment_id)){
-          try{unlinkSync(join(uploads,row.attachment_id));}catch(e){if(e.code!=='ENOENT')console.error('Attachment cleanup failed',e.code);}
-          db.prepare('UPDATE attachments SET size=0 WHERE id=?').run(row.attachment_id);
-        }
+        releaseDeletedAttachment(row.attachment_id);
       }else if(action==='react'){
         const policy=db.prepare('SELECT allowed_reactions FROM chats WHERE id=COALESCE((SELECT parent_id FROM chats WHERE id=?),?)').get(row.chat_id,row.chat_id)?.allowed_reactions;
         if(data.active&&policy!==null&&policy!==undefined&&!JSON.parse(policy).includes(data.emoji))throw error(403,'Эта реакция отключена в настройках группы');
@@ -340,9 +370,13 @@ export function messaging({db,uploads,member,broadcast,userById,json,body,transc
         const result=insert(chat,uid,{text:row.text,attachment_id:row.attachment_id,forwarded_name:row.forwarded_name||userById(row.sender_id).name,forward_source:row.id,client_id:data.client_id,emoji_entities:expressions()?.hydrateEntities(row.id),forward_expression_id:row.expression_id,...(row.interactive?JSON.parse(row.interactive):{})});
         const message=hydrate(result.row);if(result.created)broadcast(chat,{type:'message',message});json(res,result.created?201:200,message);return true;
       }else return false;
-      const updated=get(row.id);changed(updated,reactionEvent?{reaction:reactionEvent}:{});json(res,200,hydrate(updated));return true;
+      const updated=get(row.id);changed(updated,reactionEvent?{reaction:reactionEvent}:{});json(res,200,visibleReply(hydrate(updated),uid));return true;
     }
     return false;
+  };
+  handle.forViewer=(message,uid)=>{
+    const hidden=cutoff(message.chat_id,uid);
+    return message.id<=hidden?null:visibleReply(message,uid,hidden);
   };
   handle.cleanupUnused=cleanupUnused;handle.hydrate=hydrate;handle.close=scheduled.close;handle.scheduledTick=scheduled.tick;
   return handle;

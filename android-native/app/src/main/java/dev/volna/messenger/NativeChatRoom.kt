@@ -86,7 +86,8 @@ internal fun ChatRoomScreen(
     token: String, callActive: Boolean, onCall: (VolnaChat) -> Unit, onVideo: (VolnaChat) -> Unit, onCommunity: () -> Unit, onTopics: () -> Unit,
     moreHistory: Boolean, loadingHistory: Boolean, onLoadOlder: () -> Unit, transcribingMessages: Set<Long>,
     onGallery: () -> Unit, onOpenAttachment: (VolnaMessage) -> Unit,
-    onBack: () -> Unit, onSend: (String, Long?, List<NativeEmojiEntity>, Long?, (Boolean) -> Unit) -> Unit,
+    onBack: () -> Unit, onSend: (String, Long?, List<NativeEmojiEntity>, Long?, (() -> Unit)?, (Boolean) -> Unit) -> Unit,
+    pendingContent: @Composable () -> Unit,
     api: NativeApi, onSendExpression: (NativeExpression, Long?, () -> Unit) -> Unit, onAppearance: () -> Unit,
     onPickFiles: (Boolean, String, Long?, () -> Unit) -> Unit,
     onPickExtra: (String, String, Long?, () -> Unit) -> Unit,
@@ -101,9 +102,16 @@ internal fun ChatRoomScreen(
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     val drafts = remember(user?.id) { NativeDrafts(context, user?.id ?: 0) }
-    var input by remember(chat.id, user?.id) { mutableStateOf(drafts.input(chat.id)) }
+    val composer = remember(chat.id, drafts) {
+        NativeChatComposer(drafts.input(chat.id), drafts.entities(chat.id)) { value, spans ->
+            drafts.setInput(chat.id, value, spans)
+        }
+    }
+    var input by composer.input
+    var entities by composer.entities
+    var replyTo by composer.reply
+    val editTarget by composer.edit
     var failedDraft by remember(chat.id, user?.id) { mutableStateOf(drafts.failed(chat.id)) }
-    var entities by remember(chat.id, user?.id) { mutableStateOf(drafts.entities(chat.id)) }
     val panel = remember(chat.id, user?.id) { NativePanelState().apply { tab = NativeExpressionStore(context, user?.id ?: 0).lastTab } }
     var botCommands by remember(chat.id,token){mutableStateOf(emptyList<NativeBotCommand>())}
     var botSending by remember(chat.id,token){mutableStateOf(false)}
@@ -121,13 +129,11 @@ internal fun ChatRoomScreen(
     var keyboardHeight by remember { mutableStateOf(300f) }
     LaunchedEffect(ime) { if (ime >= 160 && !panel.open) keyboardHeight = ime }
     fun changeInput(next: TextFieldValue) { if (next.text.length <= 4000) { entities = NativeEmojiEditing.adjustEntities(input.text, next.text, entities); input = next } }
-    fun clearInput() { input = TextFieldValue(); entities = emptyList(); drafts.setInput(chat.id, input, entities) }
+    fun clearInput() { input = TextFieldValue(); entities = emptyList(); composer.saveDraft() }
     fun showKeyboard() { panel.open = false; panel.searching = false; scope.launch { inputFocus.requestFocus(); delay(50); keyboard?.show() } }
     fun togglePanel() { if (panel.open) showKeyboard() else { focus.clearFocus(); keyboard?.hide(); panel.open = true; panel.searching = false;  } }
 
-    var replyTo by remember(chat.id) { mutableStateOf<VolnaMessage?>(null) }
-    LaunchedEffect(photoReply?.id) { photoReply?.takeIf { it.chatId == chat.id }?.let { replyTo = it; showKeyboard(); onPhotoReplyConsumed() } }
-    var editTarget by remember(chat.id) { mutableStateOf<VolnaMessage?>(null) }
+    LaunchedEffect(photoReply?.id) { photoReply?.takeIf { it.chatId == chat.id }?.let { composer.replyTo(it); showKeyboard(); onPhotoReplyConsumed() } }
     var searchOpen by remember(chat.id) { mutableStateOf(false) }
     var showPins by remember(chat.id) { mutableStateOf(false) }
     var menu by remember(chat.id) { mutableStateOf(false) }
@@ -139,7 +145,7 @@ internal fun ChatRoomScreen(
     fun applyFormat(kind: String, option: String? = null) {
         formattingMenu = false
         if (kind in listOf("link", "code") && option == null) { if (formattingSelection == null) formattingSelection = input.selection; formattingDialog = kind; formattingOption = if (kind == "link") "https://" else "js"; formattingError = ""; return }
-        try { val result = nativeFormatSelection(input.text, entities, (formattingSelection ?: input.selection).min, (formattingSelection ?: input.selection).max, kind, option.orEmpty()); input = TextFieldValue(result.text, TextRange(result.start,result.end)); entities = result.entities; drafts.setInput(chat.id,input,entities); formattingDialog = null; formattingSelection = null; inputFocus.requestFocus() } catch (problem: IllegalArgumentException) { formattingError = problem.message.orEmpty(); if (formattingDialog == null) Toast.makeText(context,formattingError,Toast.LENGTH_SHORT).show() }
+        try { val result = nativeFormatSelection(input.text, entities, (formattingSelection ?: input.selection).min, (formattingSelection ?: input.selection).max, kind, option.orEmpty()); input = TextFieldValue(result.text, TextRange(result.start,result.end)); entities = result.entities; composer.saveDraft(); formattingDialog = null; formattingSelection = null; inputFocus.requestFocus() } catch (problem: IllegalArgumentException) { formattingError = problem.message.orEmpty(); if (formattingDialog == null) Toast.makeText(context,formattingError,Toast.LENGTH_SHORT).show() }
     }
     var attachmentMenu by remember(chat.id) { mutableStateOf(false) }
     var selection by remember(chat.id) { mutableStateOf(emptySet<Long>()) }
@@ -168,8 +174,8 @@ internal fun ChatRoomScreen(
     }
     LaunchedEffect(callActive) { if (callActive) recorder.cancel() }
     LaunchedEffect(recorder.recording) { if (recorder.recording) { panel.open = false; focus.clearFocus(); keyboard?.hide() } }
-    LaunchedEffect(input, entities, editTarget) { if (editTarget == null) { delay(300); drafts.setInput(chat.id, input, entities) } }
-    DisposableEffect(chat.id) { onDispose { if (editTarget == null) drafts.setInput(chat.id, input, entities) } }
+    LaunchedEffect(composer, input, entities, editTarget) { if (editTarget == null) { delay(300); composer.saveDraft() } }
+    DisposableEffect(composer) { onDispose { composer.saveDraft() } }
     LaunchedEffect(startSearch) { if (startSearch) { searchOpen = true; showPins = false; onSearchStarted() } }
     BackHandler { when { selection.isNotEmpty() -> selection = emptySet(); recorder.recording -> recorder.cancel(); panel.open -> { if (panel.searching || panel.query.isNotEmpty()) { panel.searching = false; panel.query = ""; focus.clearFocus(); keyboard?.hide() } else if (panel.expanded) panel.expanded = false else panel.open = false }; searchOpen -> { searchOpen = false; onSearch("") }; else -> onBack() } }
     var outgoing by remember(chat.id, user?.id) { mutableStateOf<VolnaMessage?>(null) }
@@ -211,8 +217,8 @@ internal fun ChatRoomScreen(
     }
     val reportVisible by rememberUpdatedState(onVisibleMessage)
     val lifecycle = (context as? LifecycleOwner)?.lifecycle
-    LaunchedEffect(chat.id, listState, readVisible, lifecycle, focusMessageId) {
-        if (!readVisible || focusMessageId != null) return@LaunchedEffect
+    LaunchedEffect(chat.id, listState, readVisible, lifecycle, focusMessageId, searchOpen, showPins) {
+        if (!readVisible || focusMessageId != null || searchOpen || showPins) return@LaunchedEffect
         suspend fun report() {
             snapshotFlow { val index = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1; currentGroups.take((index - currentOffset + 1).coerceAtLeast(0)).lastOrNull { it.messages.isNotEmpty() }?.messages?.lastOrNull()?.id }.distinctUntilChanged().debounce(400).collect { id ->
                 if (!searchOpen && !showPins && MainActivity.isVisible) id?.takeIf { it > 0 }?.let(reportVisible)
@@ -227,16 +233,20 @@ internal fun ChatRoomScreen(
         val submittedEntities = entities
         val submittedReply = replyTo
         val submittedEdit = editTarget
-        if (submittedEdit == null) outgoing = VolnaMessage(-System.currentTimeMillis(), user?.id ?: 0, user?.name ?: "", submitted.text, java.time.Instant.now().toString(), false, null, chatId = chat.id, emojiEntities = submittedEntities, reply = submittedReply?.let { VolnaReply(it.id, it.senderName, it.text, it.deleted) })
-        clearInput(); editTarget = null; replyTo = null
-        inputFocus.requestFocus()
-        onSend(submitted.text, submittedReply?.id, submittedEntities, submittedEdit?.id) { success ->
-            outgoing = null
-            if (!success) {
-                if (input.text.isEmpty()) { input = submitted; entities = submittedEntities; replyTo = submittedReply; editTarget = submittedEdit; drafts.setInput(chat.id, input, entities) }
-                else { drafts.saveFailed(chat.id, submitted, submittedEntities); failedDraft = drafts.failed(chat.id) }
+        if (submittedEdit != null) {
+            onSend(submitted.text, null, submittedEntities, submittedEdit.id, null) { success ->
+                if (success) composer.editSaved(submittedEdit.id, submitted.text, submittedEntities)
             }
+            return
         }
+        onSend(submitted.text, submittedReply?.id, submittedEntities, null, {
+            if (editTarget == null && input.text == submitted.text && entities == submittedEntities) {
+                clearInput()
+                if (replyTo == submittedReply) replyTo = null
+            }
+            outgoing = VolnaMessage(-System.currentTimeMillis(), user?.id ?: 0, user?.name ?: "", submitted.text, java.time.Instant.now().toString(), false, null, chatId = chat.id, emojiEntities = submittedEntities, reply = submittedReply?.let { VolnaReply(it.id, it.senderName, it.text, it.deleted) })
+        }) { outgoing = null }
+        inputFocus.requestFocus()
     }
     val selected = (messages + searchResults + pinnedMessages).distinctBy { it.id }.filter { it.id in selection }.sortedBy { it.id }
     val backdrop = remember(chat.id) { HazeState() }
@@ -252,7 +262,7 @@ internal fun ChatRoomScreen(
                 Box {
                     IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "Действия с выбранными", tint = Muted) }
                     DropdownMenu(menu, { menu = false }, properties = androidx.compose.ui.window.PopupProperties(focusable = false)) {
-                        if (selected.size == 1 && !selected.first().deleted && chat.canSend) DropdownMenuItem(text = { NativeText("Ответить") }, onClick = { menu = false; replyTo = selected.first(); selection = emptySet() })
+                        if (selected.size == 1 && !selected.first().deleted && chat.canSend) DropdownMenuItem(text = { NativeText("Ответить") }, onClick = { menu = false; composer.replyTo(selected.first()); selection = emptySet() })
                         DropdownMenuItem(text = { NativeText("Копировать") }, onClick = { menu = false; clipboard.setText(AnnotatedString(selected.joinToString("\n") { it.text })); selection = emptySet() })
                     }
                 }
@@ -304,7 +314,7 @@ internal fun ChatRoomScreen(
                     val message = group.first()
                     val previous = previousEntry?.messages?.lastOrNull()
                     MessageBubble(message, group, message.senderId == user?.id, group.last().id > 0 && group.last().id <= chat.peerDelivered, group.last().id > 0 && group.last().id <= chat.peerRead, canModerate, canPin, message.id in transcribingMessages,
-                        onReply = { replyTo = it; editTarget = null; panel.open = false }, onEdit = { editTarget = it; panel.tab = "emoji"; replyTo = null; input = TextFieldValue(it.text, TextRange(it.text.length)); entities = it.emojiEntities }, onForward = onForward,
+                        onReply = { composer.replyTo(it); panel.open = false }, onEdit = { composer.beginEdit(it); panel.tab = "emoji" }, onForward = onForward,
                         onCopy = { clipboard.setText(AnnotatedString(it.text)); Toast.makeText(context, "Скопировано", Toast.LENGTH_SHORT).show() }, onAction = { message, action, value -> onMessageAction(message, action, value); if (action == "react" && input.text.isNotBlank()) scope.launch { delay(80); inputFocus.requestFocus(); keyboard?.show() } },
                         onPlayAudio = onPlayAudio, voicePlayback = voicePlayback, token = token, onOpenAttachment = onOpenAttachment,
                         joined = nativeSameAuthor(previous, message), showAuthor = chat.kind == "group", me = user?.id,
@@ -318,16 +328,17 @@ internal fun ChatRoomScreen(
             val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
             if (timeline.isNotEmpty() && (earlierWindow || lastVisible < timeline.lastIndex + offset - 1)) SmallFloatingActionButton(onClick = { if (earlierWindow) onNewest() else jumpBottom() }, modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp), containerColor = Panel, contentColor = Accent) { BadgedBox(badge = { if (newMessages > 0) Badge { NativeText(newMessages.toString()) } }) { Icon(Icons.Outlined.KeyboardArrowDown, "К новым сообщениям") } }
         }
+        pendingContent()
         if (replyTo != null || editTarget != null) Row(Modifier.fillMaxWidth().background(Panel).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.width(3.dp).height(34.dp).background(Accent))
             Column(Modifier.weight(1f).padding(horizontal = 10.dp, vertical = 8.dp)) { NativeText(if (editTarget != null) "Редактирование" else "Ответ ${replyTo?.senderName}", color = Accent, fontWeight = FontWeight.Medium, fontSize = 12.sp); NativeText((editTarget?.text ?: replyTo?.text).orEmpty().ifBlank { "Вложение" }, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp) }
-            IconButton(onClick = { if (editTarget != null) { input = drafts.input(chat.id); entities = drafts.entities(chat.id) }; replyTo = null; editTarget = null }) { Icon(Icons.Outlined.Close, "Отменить ответ или редактирование", tint = Muted) }
+            IconButton(onClick = { if (editTarget != null) composer.cancelEdit() else replyTo = null }) { Icon(Icons.Outlined.Close, "Отменить ответ или редактирование", tint = Muted) }
         }
         if (!chat.canSend) NativeText(if(chat.topicClosed) "Тема закрыта" else "Публиковать могут только администраторы", Modifier.fillMaxWidth().background(Panel).padding(16.dp), color = Muted, fontSize = 13.sp)
         else NativeGlassSurface(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 5.dp).onSizeChanged { composerHeight = it.height / density.density }, radius = 28.dp, floating = true) { Row(Modifier.fillMaxWidth().padding(horizontal = 3.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             if(!recorder.recording)NativeBotMenu(botCommands,enabled=!busy&&!botSending){ command->
                 botSending=true
-                onSend(command,null,emptyList(),null){success->botSending=false;if(!success)Toast.makeText(context,"Не удалось отправить команду. Повторите из меню.",Toast.LENGTH_SHORT).show()}
+                onSend(command, null, emptyList(), null, null) { botSending = false }
             }
             IconButton(onClick = { if (editTarget != null) panel.tab = "emoji"; togglePanel() }) { Icon(if (panel.open) Icons.Outlined.Keyboard else Icons.Outlined.EmojiEmotions, if (panel.open) "Переключиться на клавиатуру" else "Эмодзи, стикеры и GIF", tint = Muted) }
             if (recorder.recording) {
@@ -337,14 +348,14 @@ internal fun ChatRoomScreen(
                     NativeText(if (recorder.locked) "Запись закреплена · нажмите для отправки" else "← отмена · ↑ закрепить", color = Muted, fontSize = 10.sp, maxLines = 1)
                 }
             } else {
-                if (failedDraft != null) TextButton(onClick = {
+                if (failedDraft != null && editTarget == null) TextButton(onClick = {
                     val saved = failedDraft!!
                     val current = input to entities
                     input = saved.first; entities = saved.second
                     drafts.clearFailed(chat.id)
                     if (current.first.text.isNotEmpty()) drafts.saveFailed(chat.id, current.first, current.second)
                     failedDraft = drafts.failed(chat.id)
-                    drafts.setInput(chat.id, input, entities); inputFocus.requestFocus()
+                    composer.saveDraft(); inputFocus.requestFocus()
                 }) { NativeText("Вернуть неотправленный текст") }
                 NativeRichComposer(input, ::changeInput, entities, user?.id ?: 0, token, api,
                     Modifier.weight(1f).focusRequester(inputFocus).onPreviewKeyEvent { event -> if (event.type == KeyEventType.KeyDown && (event.isCtrlPressed || event.isMetaPressed)) { val kind = when(event.key){Key.B -> "bold";Key.I -> "italic";Key.U -> "underline";Key.K -> "link";else -> null}; if(kind != null){applyFormat(kind);true}else false } else false }.onFocusChanged { if (it.isFocused && panel.open && !panel.searching) panel.open = false },
@@ -382,7 +393,7 @@ internal fun ChatRoomScreen(
                     Column(Modifier.weight(1f).clickable {
                         attachmentMenu = false
                         val caption = input.text
-                        val sent = { if (input.text == caption) clearInput(); replyTo = null }
+                        val sent = { if (editTarget == null && input.text == caption) clearInput(); replyTo = null }
                         if (key == "gallery" || key == "file") onPickFiles(key == "gallery", caption, replyTo?.id, sent)
                         else onPickExtra(key, caption, replyTo?.id, sent)
                     }.padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {

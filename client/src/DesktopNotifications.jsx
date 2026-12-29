@@ -3,7 +3,7 @@ import Dialog from './Dialog';
 import {Icon} from './ui';
 import {desktopNotificationSettings,saveDesktopNotificationSettings} from './desktop-notifications.mjs';
 import './desktop-notification-settings.css';
-function Toggle({label,checked,onChange,icon,disabled=false}){return <label className="desktop-setting-row">{icon&&<Icon name={icon}/>}<span>{label}</span><input type="checkbox" role="switch" aria-label={label} checked={checked} disabled={disabled} onChange={e=>onChange(e.target.checked)}/></label>;}
+function Toggle({label,checked,onChange,icon=null,disabled=false}){return <label className="desktop-setting-row">{icon&&<Icon name={icon}/>}<span>{label}</span><input type="checkbox" role="switch" aria-label={label} checked={checked} disabled={disabled} onChange={e=>onChange(e.target.checked)}/></label>;}
 const categories=[['direct','Личные чаты','group'],['groups','Группы','group'],['channels','Каналы','channel'],['reactions','Реакции','heart']];
 const corners=[['top-left','Сверху слева'],['top-right','Сверху справа'],['bottom-left','Снизу слева'],['bottom-right','Снизу справа']];
 export default function DesktopNotifications({onClose,inline=false,chats=[],onPreference}){
