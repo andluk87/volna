@@ -69,7 +69,7 @@ try{
   transfer.items.add(new File([blob],'report.png',{type:'image/png'}));
   return transfer;
  });
- for(const [ratio,name] of [[.2,'report.png'],[.8,'report.jpg']]){
+ for(const [ratio,name] of [[.2,'report.png'],[.8,'report.png']]){
   const event={dataTransfer:data,clientX:rect.x+80,clientY:rect.y+ratio*rect.height};
   await conversation.dispatchEvent('dragover',event);
   await expect(page.locator('.desktop-drop .active')).toContainText(ratio<.5?'файлом':'как фото');

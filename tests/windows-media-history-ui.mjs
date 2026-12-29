@@ -1,0 +1,118 @@
+import assert from 'node:assert/strict';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {chromium,expect} from '../client/node_modules/@playwright/test/index.mjs';
+import {createServer} from '../client/node_modules/vite/dist/node/index.js';
+import {createApp,fixtureFetch} from './phone-fixture.mjs';
+
+const root=new URL('../client/',import.meta.url).pathname;
+const dir=await mkdtemp(tmpdir()+'/volna-win-conversation-'),origins=[];
+const app=createApp({database:':memory:',origins,uploads:dir+'/uploads'});
+let browser,vite,page;
+const errors=[];
+try{
+ await new Promise(resolve=>app.server.listen(0,'127.0.0.1',resolve));
+ const api='http://127.0.0.1:'+app.server.address().port;
+ vite=await createServer({root,cacheDir:dir+'/vite',envFile:false,server:{host:'127.0.0.1',port:0,proxy:{'/api':api},hmr:false,watch:null,fs:{allow:[root+'..',dir]}},logLevel:'error'});
+ await vite.listen();origins.push('http://127.0.0.1:'+vite.httpServer.address().port);
+ const register=async(username,name)=>(await fixtureFetch(api+'/api/register',{method:'POST',body:JSON.stringify({username,name})})).json();
+ const alice=await register('desk_alice','Алиса'),bob=await register('desk_bob','Борис');
+ const c=await (await fetch(api+'/api/chats',{method:'POST',headers:{Authorization:'Bearer '+alice.token,'Content-Type':'application/json'},body:JSON.stringify({user_id:bob.user.id})})).json();
+ browser=await chromium.launch({executablePath:process.env.PLAYWRIGHT_EXECUTABLE_PATH||'/usr/bin/chromium',args:['--no-sandbox']});
+ page=await browser.newPage({viewport:{width:1250,height:800},reducedMotion:'reduce'});
+ page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(18000);
+ const samples=await page.evaluate(()=>[[1800,1020],[1000,1570],[1200,1200]].map(([w,h])=>{
+  const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
+  const g=canvas.getContext('2d'),colors=g.createLinearGradient(0,0,w,h);
+  colors.addColorStop(0,'#83deec');colors.addColorStop(1,'#044586');g.fillStyle=colors;g.fillRect(0,0,w,h);
+  g.fillStyle='#ffde89';g.beginPath();g.arc(w*.68,h*.35,100,0,Math.PI*2);g.fill();
+  return canvas.toDataURL('image/jpeg',.95).split(',')[1];
+ }));
+ const {writeFile}=await import('node:fs/promises');
+ const add=app.db.prepare('INSERT INTO attachments(id,owner_id,name,mime,size,created_at) VALUES(?,?,?,?,?,?)');
+ const insert=app.db.prepare('INSERT INTO messages(chat_id,sender_id,text,client_id,created_at,attachment_id) VALUES(?,?,?,?,?,?) RETURNING id');
+ const rows=[];
+ for(let i=0;i<120;i++){
+  const id=crypto.randomUUID().replaceAll('-','')+'f'.repeat(16),data=Buffer.from(samples[i%3],'base64');
+  await writeFile(dir+'/uploads/'+id,data);
+  add.run(id,bob.user.id,'view-'+i+'.jpg','image/jpeg',data.length,Date.now());
+  const message=insert.get(c.id,bob.user.id,'',crypto.randomUUID(),new Date(Date.now()-(121-i)*60000).toISOString(),id);
+  rows.push({...message,file:id});
+ }
+ app.db.prepare('UPDATE members SET last_read=? WHERE user_id=? AND chat_id=?').run(rows.at(-1).id,alice.user.id,c.id);
+ await page.addInitScript(session=>{
+  localStorage.setItem('volna.notification.onboarding.done','true');
+  const noop=()=>()=>{};
+  window.volnaDesktop={platform:'win32',windowFrame:'overlay',loadAccounts:async()=>({selected:session.user.id,accounts:[session]}),saveAccounts:async()=>{},setWindowTheme:async()=>{},onShortcut:noop,onOpenChat:noop,onShowCall:noop,onUpdate:noop,updateState:async()=>null,unreadCount:async()=>{},notifyMessage:async()=>{},callState:async()=>{},notificationStatus:async()=>({systemEnabled:true})};
+ },alice);
+ const gets=[],posts=[];
+ let active=0,peak=0,uploading=0,concurrent=0;
+ const delay=ms=>new Promise(r=>setTimeout(r,ms));
+ await page.route('**/api/files/**',async route=>{
+  const url=new URL(route.request().url());gets.push(url);peak=Math.max(peak,++active);
+  try{await delay(90);await route.continue();}finally{active--;}
+ });
+ await page.route('**/api/uploads',async route=>{
+  posts.push(route.request().headers()['x-file-name']);concurrent=Math.max(concurrent,++uploading);
+  try{await delay(220);await route.continue();}finally{uploading--;}
+ });
+ const last=page.locator('#message-'+rows.at(-1).id+' img');
+ const open=async()=>{await page.locator('.chat-row').filter({hasText:'Борис'}).click();await expect(last).toBeInViewport();await page.waitForTimeout(380);};
+ await page.goto(origins[0]+'/app');await open();
+ const initial=gets.length;
+ const remaining=()=>page.locator('.messages').evaluate(el=>el.scrollHeight-el.scrollTop-el.clientHeight);
+ await expect.poll(remaining).toBeLessThan(2);
+ const photoBounds=await last.boundingBox(),timeBounds=await page.locator('#message-'+rows.at(-1).id+' > .message-meta').boundingBox();
+ assert.ok(timeBounds.y+timeBounds.height<=photoBounds.y+photoBounds.height,'time is overlaid on photo');
+
+ await expect.poll(()=>page.evaluate(async()=>(await import('/src/media-repository.mjs')).mediaPreviews.entries.size),{timeout:8000}).toBeGreaterThan(0);
+ if(process.env.VOLNA_MEDIA_SHOTS)await page.screenshot({path:process.env.VOLNA_MEDIA_SHOTS+'/history.png'});
+ // Both a warm original and a downsized preview may serve the same history tile.
+ const initialSize=await last.evaluate(img=>img.naturalWidth);
+ assert.ok(initialSize>=1000);
+
+ await page.keyboard.press('Escape');
+ await open();
+ const reopened=gets.length-initial;
+ assert.ok((await last.evaluate(img=>img.naturalWidth))<=initialSize);
+
+ const scroller=page.locator('.messages');
+ const locate=()=>scroller.evaluate(el=>{
+  const box=el.getBoundingClientRect();
+  const row=Array.from(el.querySelectorAll('article[id]')).find(row=>row.getBoundingClientRect().bottom>box.top+1);
+  return row&&{id:row.id,y:row.getBoundingClientRect().top};
+ });
+ await scroller.evaluate(el=>el.scrollTop=el.scrollHeight*.36);
+ const anchor=await locate();await page.waitForTimeout(750);
+ const drift=Math.abs((await page.locator('#'+anchor.id).boundingBox()).y-anchor.y);
+ await scroller.evaluate(el=>el.scrollTop=el.scrollHeight);
+ await page.waitForTimeout(280);
+ const before=gets.length;
+ await page.getByLabel('Выбрать файл',{exact:true}).setInputFiles(samples.map((s,i)=>({name:'send-'+i+'.jpg',mimeType:'image/jpeg',buffer:Buffer.from(s,'base64')})));
+ await page.getByRole('button',{name:'Отправить сообщение',exact:true}).click();
+ await page.locator('.media-album .image-open img').nth(2).waitFor();
+ await page.waitForTimeout(350);
+ if(process.env.VOLNA_MEDIA_SHOTS)await page.screenshot({path:process.env.VOLNA_MEDIA_SHOTS+'/album.png'});
+ const redownloads=gets.slice(before).filter(url=>!rows.some(r=>url.pathname.endsWith(r.file))).length;
+ console.log({initial,reopened,drift,peak,concurrent,redownloads,posts,errors});
+ assert.deepEqual(errors,[]);
+ assert.equal(reopened,0);assert.equal(redownloads,0);assert.equal(concurrent,2);assert.equal(posts.length,3);
+ assert.ok(drift<=2);assert.ok(initial<12);assert.ok(peak<=4);
+ assert.ok(gets.every(url=>url.searchParams.has('message_id')));
+ assert.deepEqual(await page.locator('.media-album img').evaluateAll(nodes=>nodes.map(i=>i.alt)),['send-0.jpg','send-1.jpg','send-2.jpg']);
+ // The user keeps scrolling while an older page is on the wire.
+ let resume;
+ const hold=new Promise(r=>resume=r);
+ await page.route('**/api/chats/*/messages?before=*',async route=>{await hold;await route.continue();});
+ await scroller.evaluate(el=>el.scrollTop=0);await page.waitForTimeout(500);
+ await page.getByRole('button',{name:'Более ранние сообщения'}).click();
+ await scroller.evaluate(el=>el.scrollTop=630);await page.waitForTimeout(350);
+ const paused=await locate();resume();
+ await page.locator('#message-'+rows[38].id).waitFor({state:'attached'});
+ await page.waitForTimeout(700);
+ const offset=(await page.locator('#'+paused.id).boundingBox()).y-paused.y;
+ assert.ok(Math.abs(offset)<2,'history moved '+offset+'px after prepend');
+ assert.ok(await page.locator('.messages .windows-history-photo img').count()<16,'offscreen images released');
+ assert.deepEqual(errors,[]);
+ console.log('PASS Windows image history, viewport anchoring, no repeated downloads or album echo, ordered uploads.');
+}finally{await browser?.close();await vite?.close();await app.close();await rm(dir,{recursive:true,force:true});}

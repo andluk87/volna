@@ -1,4 +1,54 @@
+import {inspectWindowsPhoto,renderWindowsPhoto} from './windows-photo.mjs';
+
+export const windowsPhotos=()=>typeof window!=='undefined'&&window.volnaDesktop?.platform==='win32';
+export async function isAnimatedPhoto(file){return (await inspectWindowsPhoto(file)).animated;}
+
+async function renderInWorker(file,rotation,format){
+ if(typeof Worker!=='function')return null;
+ let worker;
+ try{worker=new Worker(new URL('./windows-photo-worker.mjs',import.meta.url),{type:'module'});}
+ catch{return null;}
+ let timeout;
+ try{
+  return await new Promise((resolve,reject)=>{
+   timeout=setTimeout(()=>reject(Error('Не удалось обработать фото вовремя. Попробуйте отправить его файлом.')),45000);
+   worker.onmessage=({data})=>{
+    if(data.error)reject(Error(data.error));
+    else resolve(data.result??null);
+   };
+   worker.onerror=event=>{event.preventDefault();resolve(null);};
+   worker.onmessageerror=()=>resolve(null);
+   try{worker.postMessage({file,rotation,format});}catch{resolve(null);}
+  });
+ }finally{clearTimeout(timeout);worker.terminate();}
+}
+
+async function prepareWindowsPhoto(file,rotation){
+ const {format,animated}=await inspectWindowsPhoto(file);
+ if(animated){
+  if(file.size>20*1024*1024)throw Error('Анимация больше 20 МБ');
+  return file;
+ }
+ // Only retry on missing worker/canvas support. Do not retry corrupt or
+ // oversized images on the UI thread after a decoder error.
+ const result=await renderInWorker(file,rotation,format);
+ if(result)return result;
+ const fallback=await renderWindowsPhoto(file,rotation,format,document.createElement('canvas'));
+ if(!fallback)throw Error('Не удалось обработать фото');
+ return fallback;
+}
+
+// Albums call preparePhoto concurrently. One 50 MP bitmap alone can take
+// 200 MB, so finish and release it before decoding the next file.
+let queue=Promise.resolve();
 export async function preparePhoto(file,rotation=0){
+ if(!windowsPhotos())return prepareWebPhoto(file,rotation);
+ const current=queue.then(()=>prepareWindowsPhoto(file,rotation));
+ queue=current.then(()=>{},()=>{});
+ return current;
+}
+
+async function prepareWebPhoto(file,rotation){
  const bitmap=await createImageBitmap(file);
  try{
   if(bitmap.width*bitmap.height>50_000_000)throw Error('Фото слишком большое: максимум 50 мегапикселей');

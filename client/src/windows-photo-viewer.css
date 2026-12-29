@@ -1,0 +1,109 @@
+[data-windows-gallery].photo-lightbox.media-fullscreen{
+ --film-bottom:74px;--content-bottom:var(--film-bottom);
+ background:#0b0e12fa!important;isolation:isolate
+}
+[data-windows-gallery].photo-lightbox.media-fullscreen:has(>.media-caption){
+ --content-bottom:calc(var(--film-bottom) + min(12vh,72px) + 10px)
+}
+[data-windows-gallery].media-fullscreen .windows-photo-stage{
+ padding:60px 58px var(--content-bottom);touch-action:none;user-select:none;cursor:zoom-in
+}
+[data-windows-gallery] .windows-photo-stage[data-zoomed=true]{cursor:grab}
+[data-windows-gallery] .windows-photo-stage[data-zoomed=true]:active{cursor:grabbing}
+[data-windows-gallery] .windows-photo-bounds{width:100%;height:100%;min-width:0;min-height:0}
+[data-windows-gallery] .windows-photo-stage .media-transform{
+ transform-origin:center;transition:transform 130ms cubic-bezier(.2,.8,.2,1)
+}
+[data-windows-gallery] .windows-photo-stage .media-transform img{pointer-events:none;touch-action:none}
+[data-windows-gallery] .windows-media-progress{
+ position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:grid;justify-items:center;gap:7px;
+ font-size:14px;color:#e5e9ef;white-space:nowrap;pointer-events:none;animation:volna-loading-delay 160ms ease backwards
+}
+[data-windows-gallery] .windows-media-progress span{
+ width:32px;height:32px;border:3px solid #ffffff24;border-right-color:#6ec2fd;
+ border-radius:50%;margin-bottom:5px;animation:volna-photo-spin .8s linear infinite
+}
+[data-windows-gallery] .windows-media-progress small{font-size:12px;color:#a6afbb}
+@keyframes volna-photo-spin{to{transform:rotate(360deg)}}
+@keyframes volna-loading-delay{0%,65%{opacity:0}100%{opacity:1}}
+[data-windows-gallery] .windows-media-filename{
+ position:absolute;top:20px;left:20px;max-width:calc(100% - 285px);z-index:2;
+ white-space:nowrap;text-overflow:ellipsis;overflow:hidden;font-size:14px;font-weight:500;
+ color:#f0f3f5;pointer-events:none;text-shadow:0 1px 5px #000b
+}
+[data-windows-gallery].media-fullscreen>.media-view-controls{gap:4px;padding:10px 14px}
+[data-windows-gallery].media-fullscreen .media-view-controls button,
+[data-windows-gallery].media-fullscreen .media-view-actions button{
+ display:grid;place-items:center;line-height:1;color:#e0e5e9;background:transparent;
+ border:0;border-radius:50%;width:36px;height:36px;min-width:36px;padding:7px
+}
+[data-windows-gallery].media-fullscreen .media-view-controls button.windows-photo-zoom{
+ font-size:13px;font-variant-numeric:tabular-nums;width:58px;border-radius:8px
+}
+[data-windows-gallery].media-fullscreen :is(.media-view-controls,.media-view-actions) button:hover:not(:disabled),
+[data-windows-gallery].media-fullscreen button.media-arrow:hover{color:white;background:#ffffff21}
+[data-windows-gallery].media-fullscreen :is(.media-view-controls,.media-view-actions) button:disabled{opacity:.42}
+[data-windows-gallery].media-fullscreen :is(.media-view-controls,.media-view-actions) svg{width:22px;height:22px}
+[data-windows-gallery].media-fullscreen button.media-arrow{
+ display:grid;place-items:center;width:42px;height:54px;padding:0;border-radius:10px;color:#e1e4e9
+}
+[data-windows-gallery].media-fullscreen button.media-arrow svg{width:30px;height:30px;filter:drop-shadow(0 1px 2px #0008)}
+[data-windows-gallery].media-fullscreen .media-arrow-next svg{transform:rotate(180deg)}
+[data-windows-gallery].media-fullscreen>.media-view-footer{
+ height:64px;min-height:64px;padding:8px 18px;gap:4px;background:linear-gradient(transparent,#07090cc4)
+}
+[data-windows-gallery].media-fullscreen>.media-view-footer .media-view-info{
+ max-width:calc(50% - 166px);font-size:13px;gap:3px;color:#b1bcc8
+}
+[data-windows-gallery] .media-view-info>span:first-child{color:#fff;font-size:14px;font-weight:500}
+[data-windows-gallery].media-fullscreen>.media-view-footer .media-view-actions{gap:6px}
+[data-windows-gallery].media-fullscreen>.media-thumbnails{
+ bottom:6px;max-width:calc(100vw - 32px);padding:3px;gap:6px;scrollbar-width:none
+}
+[data-windows-gallery].media-fullscreen .media-thumbnails button{
+ display:grid;place-items:center;width:48px;height:48px;flex-shrink:0;background:#212935;color:#99b2ce;
+ border:2px solid transparent;border-radius:7px;opacity:.72;transition:opacity .12s
+}
+[data-windows-gallery].media-fullscreen .media-thumbnails img{min-height:0;min-width:0}
+[data-windows-gallery].media-fullscreen .media-thumbnails button.selected{border-color:#64bafb;opacity:1}
+[data-windows-gallery].media-fullscreen .media-thumbnails button:hover{opacity:1}
+[data-windows-gallery].media-fullscreen .media-thumbnails button:focus-visible{outline-offset:0}
+[data-windows-gallery].media-fullscreen .media-thumbnails svg{width:19px;height:19px}
+[data-windows-gallery].media-fullscreen>.media-caption{
+ bottom:var(--film-bottom);max-height:min(12vh,72px);width:max-content;max-width:min(76vw,740px);
+ overflow-wrap:anywhere;line-height:1.45;font-size:14px;scrollbar-width:thin;padding:7px 12px;color:#f5f7fb
+}
+[data-windows-gallery].media-fullscreen>.media-page-status{left:16px;bottom:62px;animation:volna-loading-delay 300ms backwards}
+[data-windows-gallery].media-fullscreen>.photo-view-error,
+[data-windows-gallery].media-fullscreen>.photo-view-status{
+ max-width:min(95vw,620px);left:50%;bottom:var(--film-bottom);transform:translateX(-50%);
+ padding:10px 14px;background:#282c32;line-height:1.5;width:max-content;text-align:center
+}
+[data-windows-gallery].media-fullscreen>.photo-view-error button{margin-left:10px;color:#78c6ff}
+[data-windows-gallery].media-panels-hidden>.windows-media-filename{opacity:0}
+[data-windows-gallery].media-fullscreen .photo-view-form{z-index:6}
+[data-windows-gallery].media-fullscreen>.photo-actions{z-index:5}
+@media(max-width:840px){
+ [data-windows-gallery].photo-lightbox.media-fullscreen:has(>.media-thumbnails){--film-bottom:116px}
+ [data-windows-gallery].media-fullscreen>.media-thumbnails{bottom:59px}
+ [data-windows-gallery].media-fullscreen>.media-view-footer .media-view-info{max-width:50%}
+}
+@media(max-width:600px){
+ [data-windows-gallery].media-fullscreen .windows-photo-stage{padding-inline:10px}
+ [data-windows-gallery].media-fullscreen button.media-arrow{width:30px}
+ [data-windows-gallery].media-fullscreen>.media-view-footer{padding-inline:8px}
+ [data-windows-gallery].media-fullscreen>.media-view-footer .media-view-actions{gap:0}
+ [data-windows-gallery] .windows-media-filename{left:12px;max-width:calc(100% - 250px)}
+}
+@media(max-height:440px){
+ [data-windows-gallery].photo-lightbox.media-fullscreen:has(>.media-thumbnails){--film-bottom:64px}
+ [data-windows-gallery].media-fullscreen>.media-thumbnails{display:none}
+}
+@media(prefers-reduced-motion:reduce){
+ [data-windows-gallery].media-fullscreen :is(.windows-media-progress,.windows-media-progress span,.media-page-status){animation:none}
+}
+
+[data-windows-gallery].media-fullscreen.media-panels-hidden .windows-photo-stage{padding:0}
+[data-windows-gallery]:has(.windows-photo-stage[data-zoomed=true])>.media-view-controls{
+ background:#10141aca;border-radius:22px;padding:3px;top:8px;right:10px
+}

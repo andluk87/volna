@@ -25,6 +25,8 @@ import {createRoot} from 'react-dom/client';
 import {API,request,events,messageId,uploadFile} from './api';
 import {clipboardFiles} from './clipboard-files.mjs';
 import {seedVoiceBlob} from './api';
+import {uploadWindowsAlbum} from './windows-album-upload.mjs';
+import {stageWindowsPhotos,confirmWindowsPhotos,watchWindowsMedia} from './windows-media-loader';
 import {Avatar,Icon} from './ui';
 import Attachment from './Attachment';
 import MusicPlayer from './MusicPlayer';
@@ -137,6 +139,7 @@ function App({demo=false}){
  const [infoOpen,setInfoOpen]=useState(false),[dataOpen,setDataOpen]=useState(false),[atBottom,setAtBottom]=useState(true);
  const nearBottom=useRef(true);
  const desktop=!!window.volnaDesktop;
+ const windowsMedia=window.volnaDesktop?.platform==='win32';
  const [shortcutsOpen,setShortcutsOpen]=useState(false);
  const [ctrlEnter,setCtrlEnter]=useState(()=>{try{return desktop&&localStorage.getItem('volna.windows.ctrlEnter')==='1';}catch{return false;}});
  const [returnTo,setReturnTo]=useState(null);
@@ -177,6 +180,7 @@ function App({demo=false}){
  useEffect(()=>{if(demo){setRestoring(false);return;}let live=true,timer;setRestoreError('');restoreSession().then(result=>{if(live){if(result){setToken(result.token);setMe(result.user);}setRestoring(false);}}).catch(()=>{if(live){setRestoreError('Не удалось восстановить подключение. Сохранённые аккаунты остаются на устройстве.');timer=setTimeout(()=>setRestoreAttempt(value=>value+1),3000);}});const online=()=>setRestoreAttempt(value=>value+1);window.addEventListener('online',online);return()=>{live=false;clearTimeout(timer);window.removeEventListener('online',online);};},[demo,restoreAttempt]);
  const accountUnread=useAccountNotifications(accounts,me?.id);
  const userRef=useRef(null);userRef.current=me?.id;
+ useEffect(()=>windowsMedia&&token&&me?.id?watchWindowsMedia(token,me.id):undefined,[windowsMedia,token,me?.id]);
  const desktopNotifications=useDesktopNotificationSettings();
  useEffect(()=>{syncDesktopNotificationSettings()?.catch(()=>{});},[]);
  const [callOverlay,setCallOverlay]=useState(false);
@@ -218,6 +222,10 @@ function App({demo=false}){
  useEffect(()=>{setChats(old=>old.map(c=>c.kind==='direct'?{...c,name:privateNames.get(c.peer_id)||c.profile_name||c.name}:c));},[privateNames]);
  const [musicBusy,setMusicBusy]=useState(false);
  useEffect(()=>music.subscribe(()=>setMusicBusy(!!music.snapshot().track)),[]);
+ const preparation=useRef(null),[photoProgress,setPhotoProgress]=useState(null);
+ const preparing=photoProgress?.chat===active;
+ function cancelPhotoPreparation(){preparation.current=null;setPhotoProgress(null);}
+ useEffect(()=>{cancelPhotoPreparation();return ()=>{preparation.current=null;};},[me?.id]);
  const [uploading,setUploading]=useState(false),[recording,setRecording]=useState(false),[recordSeconds,setRecordSeconds]=useState(0);
  useEffect(()=>{window.volnaDesktop?.transferState?.(uploading||recording||busy||musicBusy).catch(()=>{});return()=>{window.volnaDesktop?.transferState?.(false).catch(()=>{});};},[uploading,recording,busy,musicBusy]);
  useEffect(()=>()=>uploadControl.current?.abort('account-change'),[me?.id]);
@@ -474,7 +482,7 @@ function App({demo=false}){
   await dispatchSend(id,{...blank(),text:command});
   return true;
  }
- async function send(e){e.preventDefault();if(scheduledOpen){if(!draft.text.trim()&&!draft.file)return;setScheduleDraft(true);return;}await dispatchSend(active,draft);}
+ async function send(e){e.preventDefault();if(preparing)return;if(scheduledOpen){if(!draft.text.trim()&&!draft.file)return;setScheduleDraft(true);return;}await dispatchSend(active,draft);}
  async function removePending(owner,clientId){
   try{await removeStoredPending(owner,clientId);}
   catch{if(userRef.current===owner)setError('Не удалось очистить локальную очередь. Проверьте доступ к хранилищу.');}
@@ -522,7 +530,15 @@ function App({demo=false}){
     controller?.signal.throwIfAborted();
     if(owner!==userRef.current){patch({state:'error',error:'Отправка приостановлена при смене аккаунта.'});return;}
     let changed=false;
-    for(let index=0;index<files.length;index++){
+    if(windowsMedia&&files.length>1&&controller){
+     try{
+      await uploadWindowsAlbum(files,controller.signal,(raw,update)=>uploadFile(raw,token,controller.signal,update),progress);
+      changed=true;
+     }catch(error){
+      if(!controller.signal.aborted&&owner===userRef.current&&files.some(f=>f.uploaded))await persist();
+      throw error;
+     }
+    }else for(let index=0;index<files.length;index++){
      const file=files[index];
      if(file.raw&&!file.uploaded){
       progress({index,sent:0,total:file.size});
@@ -546,6 +562,7 @@ function App({demo=false}){
      ...(attachments.length>1?{attachment_ids:attachments.map(f=>f.id)}:{attachment_id:attachments[0]?.id||null})};
     const scheduled=options.schedule_at||options.when_online;
     let message;
+    const unstage=windowsMedia&&!scheduled&&files.length?stageWindowsPhotos(files,token):null;
     try{
      if(options.forwards){
       message=[];
@@ -557,6 +574,7 @@ function App({demo=false}){
       }
      }else if(snapshot.edit)message=await request(`/messages/${snapshot.edit.id}/edit`,token,{text:snapshot.text,emoji_entities:payload.emoji_entities});
      else message=await request(`/chats/${id}/${scheduled?'scheduled':attachments.length>1?'album':'messages'}`,token,payload);
+     if(unstage&&owner===userRef.current)confirmWindowsPhotos(token,message);
     }catch(error){
      // Only an explicit expiry means the original upload was not consumed.
      // Network failures, moderation and access errors never trigger a reupload.
@@ -564,7 +582,7 @@ function App({demo=false}){
      for(const file of files)delete file.uploaded;
      uploadControl.current=controller;
      continue;
-    }
+    }finally{unstage?.();}
     if(!snapshot.edit)await removePending(owner,clientId);
     if(owner!==userRef.current)return;
     if(!persistent)setDrafts(all=>all[id]===snapshot?{...all,[id]:blank()}:all);
@@ -625,12 +643,38 @@ function App({demo=false}){
   }catch(e){if(formatDialog)setFormatError(e.message);else setError(e.message);}
  }
  useEffect(()=>window.volnaDesktop?.onFormat?.(kind=>{if(document.querySelector('[role="dialog"]:not(.info-panel)')||!activeRef.current||!canSend)return;formatText(kind);}),[draft,active,canSend]);
- async function attach(file,id=activeRef.current,optimizePhoto=false){if(!file||!id||uploadControl.current)return;const owner=userRef.current;setError('');try{const prepared=optimizePhoto?await preparePhoto(file):file;if(prepared.size>20*1024*1024)throw Error('Максимальный размер файла — 20 МБ');if(owner!==userRef.current)return;changeDraft({file:{id:'local-'+messageId(),name:prepared.name,mime:prepared.type||'application/octet-stream',size:prepared.size,raw:prepared},files:[],edit:null},id);}catch(e){handleError(e);}}
- async function attachMany(input,optimizePhotos=false){const files=Array.from(input||[]),id=activeRef.current;if(!files.length||!id||!canSend||busy||recording||uploadControl.current||draft.edit)return;
+ async function attach(file,id=activeRef.current,optimizePhoto=false){if(!file||!id||uploadControl.current||preparation.current?.chat===id)return;const owner=userRef.current;setError('');try{const prepared=optimizePhoto?await preparePhoto(file):file;if(prepared.size>20*1024*1024)throw Error('Максимальный размер файла — 20 МБ');if(owner!==userRef.current)return;changeDraft({file:{id:'local-'+messageId(),name:prepared.name,mime:prepared.type||'application/octet-stream',size:prepared.size,raw:prepared},files:[],edit:null},id);}catch(e){handleError(e);}}
+ async function attachMany(input,optimizePhotos=false){
+  const files=Array.from(input||[]),id=activeRef.current;
+  if(!files.length||!id||!canSend||busy||recording||uploadControl.current||draft.edit)return;
   if(draft.file){setError('Сначала отправьте или уберите текущее вложение');return;}
-  if(files.length>10||files.some(f=>f.size>20*1024*1024)){setError('До 10 файлов, каждый не больше 20 МБ');return;}
+  const optimized=windowsMedia&&optimizePhotos&&files.some(f=>f.type.startsWith('image/'));
+  if(preparation.current&&(optimized||preparation.current.chat===id)){setError('Дождитесь подготовки предыдущих фото');return;}
+  if(files.length>10){setError('Можно отправить до 10 вложений');return;}
+  for(const file of files){
+   const limit=optimized&&/^image\/(jpeg|png|webp)$/.test(file.type)?30:20;
+   if(file.size>limit*1024*1024){setError('Слишком большой файл «'+file.name+'». Максимум '+limit+' МБ');return;}
+  }
   if(files.length>1&&files.some(f=>!f.type.match(/^(image|video)\//))){setError('Вместе можно отправить только фото и видео. Другие файлы прикрепляйте отдельно.');return;}
-  const owner=userRef.current;try{const prepared=await Promise.all(files.map(file=>optimizePhotos&&file.type.startsWith('image/')?preparePhoto(file):file));const local=prepared.map(file=>({id:'local-'+messageId(),name:file.name,mime:file.type||'application/octet-stream',size:file.size,raw:file}));if(owner!==userRef.current)return;changeDraft({file:local[0],files:local.slice(1),edit:null},id);}catch(e){handleError(e);}
+  const owner=userRef.current,job={chat:id};
+  const prepare=file=>optimizePhotos&&file.type.startsWith('image/')?preparePhoto(file):file;
+  setError('');
+  try{
+   let prepared=[];
+   if(optimized){
+    preparation.current=job;
+    for(const file of files){
+     setPhotoProgress({chat:id,current:prepared.length+1,total:files.length});
+     prepared.push(await prepare(file));
+     if(preparation.current!==job||owner!==userRef.current)return;
+    }
+   }else prepared=await Promise.all(files.map(prepare));
+   if(owner!==userRef.current)return;
+   if(prepared.some(file=>file.size>20*1024*1024))throw Error('Максимальный размер файла после обработки — 20 МБ');
+   const local=prepared.map(file=>({id:'local-'+messageId(),name:file.name,mime:file.type||'application/octet-stream',size:file.size,raw:file}));
+   changeDraft({file:local[0],files:local.slice(1),edit:null},id);
+  }catch(e){if(owner===userRef.current&&(!optimized||preparation.current===job))handleError(e);}
+  finally{if(preparation.current===job)cancelPhotoPreparation();}
  }
  async function removeAttachment(file){const id=active;try{file.raw&&!file.uploaded?null:await request(`/uploads/${file.uploaded?.id||file.id}/discard`,token,{});setDrafts(all=>{const d=all[id]||blank(),remaining=[d.file,...(d.files||[])].filter(f=>f&&f.id!==file.id);return {...all,[id]:{...d,file:remaining[0]||null,files:remaining.slice(1)}};});}catch(e){handleError(e);}}
  async function copyMessage(message){try{const text=message.text||message.attachment?.name||'',entities=(message.emoji_entities||[]).map(({id,start,length})=>({id,start,length})),mime='web application/x-volna-emoji+json';if(entities.length&&typeof ClipboardItem==='function'&&ClipboardItem.supports?.(mime)){try{await navigator.clipboard.write([new ClipboardItem({'text/plain':new Blob([text],{type:'text/plain'}),[mime]:new Blob([JSON.stringify({version:1,text,entities})],{type:'application/x-volna-emoji+json'})})]);}catch{await navigator.clipboard.writeText(text);}}else await navigator.clipboard.writeText(text);setNotice('Скопировано');}catch{setFocused(message);setError('Автокопирование недоступно. Выделите текст сообщения и скопируйте вручную.');}}
@@ -644,6 +688,7 @@ function App({demo=false}){
  }
  async function startRecording(press){if(uploading||busy||!press)return;if(calls.current?.isBusy()){recordingPress.current=null;setError('Завершите звонок перед записью голосового');return;}if(!window.isSecureContext||!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder){recordingPress.current=null;setError('Для записи голоса откройте мессенджер по HTTPS и разрешите микрофон.');return;}
  music.pause();
+ if(windowsMedia)window.dispatchEvent(new CustomEvent('volna-audio-play',{detail:null}));
  const id=press.chatId,requestId=++recordingRequest.current;let stream,state;try{stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:{ideal:1},sampleRate:{ideal:48000},echoCancellation:true,noiseSuppression:true,autoGainControl:true}});if(recordingRequest.current!==requestId||activeRef.current!==id||press.cancelled){stream.getTracks().forEach(t=>t.stop());return;}const type=['audio/webm;codecs=opus','audio/mp4;codecs=mp4a.40.2','audio/webm','audio/mp4'].find(t=>MediaRecorder.isTypeSupported(t));const rec=new MediaRecorder(stream,{...(type?{mimeType:type}:{}),audioBitsPerSecond:type?.includes('opus')?64000:96000}),chunks=[];state={rec,cancelled:false};recordingState.current=state;recordStartedAt.current=performance.now();recorder.current=rec;
   rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};rec.onerror=()=>{state.cancelled=true;stream.getTracks().forEach(t=>t.stop());if(recorder.current===rec)recorder.current=null;if(recordingState.current===state)recordingState.current=null;recordingPress.current=null;setRecording(false);setError('Не удалось записать голос');};
   rec.onstop=()=>{stream.getTracks().forEach(t=>t.stop());if(recorder.current===rec)recorder.current=null;if(recordingState.current===state)recordingState.current=null;if(recordingPress.current===press)recordingPress.current=null;setRecording(false);if(!state.cancelled&&chunks.length){const mime=rec.mimeType.split(';')[0],file=new File(chunks,'Голосовое-'+Date.now()+(mime.includes('mp4')?'.m4a':'.webm'),{type:mime});sendRecordedVoice(file,id);}};
@@ -667,6 +712,14 @@ function App({demo=false}){
   setForward(null);setSelectedIds(new Set());
   await dispatchSend(id,{...blank(),text:'Пересылка · '+forwards.length},{forwards});
  }
+ const prependPosition=useRef(null);
+ useLayoutEffect(()=>{
+  const previous=prependPosition.current;
+  if(!previous)return;
+  prependPosition.current=null;
+  if(previous.version!==epoch.current||previous.list!==list.current)return;
+  previous.list.scrollTop=previous.top+previous.list.scrollHeight-previous.height;
+ },[messages]);
  async function loadPage(direction){
   const id=active,version=epoch.current,prepend=direction==='before';
   const cursor=prepend?messages[0]?.id:historyEnd.current;
@@ -677,10 +730,13 @@ function App({demo=false}){
   try{
    const rows=await request(`/chats/${id}/messages?${direction}=${cursor}${forumFeed.current?'&forum=1':''}`,token);
    if(version!==epoch.current)return;
+   // Measure on response, after any scrolling or image loads that occurred in flight.
+   if(windowsMedia&&prepend&&list.current===listElement)
+    prependPosition.current={version,list:listElement,top:listElement.scrollTop,height:listElement.scrollHeight};
    setMessages(current=>merge(current,rows));
    if(prepend){
     setOlder(rows.length===50);
-    requestAnimationFrame(()=>{
+    if(!windowsMedia)requestAnimationFrame(()=>{
      if(version===epoch.current&&list.current===listElement)listElement.scrollTop=oldTop+listElement.scrollHeight-oldHeight;
     });
    }else{
@@ -756,7 +812,7 @@ function App({demo=false}){
   if(desktop&&key==='k'&&e.currentTarget.selectionStart===e.currentTarget.selectionEnd)return;
   const kind={b:'bold',i:'italic',u:'underline',k:'link'}[key];if(kind){e.preventDefault();selection.current=[e.currentTarget.selectionStart,e.currentTarget.selectionEnd];formatText(kind);}return;}if(['Backspace','Delete'].includes(e.key)){const input=e.currentTarget,result=deleteGrapheme(draft.text,draft.entities||[],input.selectionStart,input.selectionEnd,e.key==='Backspace'?'backward':'forward');if(result){e.preventDefault();changeDraft({text:result.text,entities:result.entities});selection.current=[result.caret,result.caret];requestAnimationFrame(()=>input.setSelectionRange(result.caret,result.caret));}}else if(e.key==='Enter'&&!e.shiftKey&&window.matchMedia('(hover: hover) and (pointer: fine)').matches){e.preventDefault();send(e);}}
  function copyDraft(e){const [a,b]=snapSelection(draft.text,e.currentTarget.selectionStart,e.currentTarget.selectionEnd);if(a===b)return;e.preventDefault();const text=draft.text.slice(a,b),entities=(draft.entities||[]).filter(x=>x.start>=a&&x.start+x.length<=b).map(({id,start,length})=>({id,start:start-a,length}));e.clipboardData.setData('text/plain',text);try{e.clipboardData.setData('application/x-volna-emoji+json',JSON.stringify({version:1,text,entities}));}catch{}if(e.type==='cut'){const r=replaceText(draft.text,draft.entities||[],a,b,'');selection.current=[r.caret,r.caret];changeDraft({text:r.text,entities:r.entities});}}
- function pasteDraft(e){const files=clipboardFiles(e.clipboardData);if(files.length){e.preventDefault();if(!active||!canSend)return;if(busy||uploading||recording){setError('Дождитесь завершения текущей отправки или записи');return;}if(draft.edit){setError('Сначала завершите редактирование сообщения');return;}if(draft.file||photo){setError('Сначала отправьте или уберите текущее вложение');return;}const supported=file=>/^image\/(png|jpeg|webp)$/.test(file.type);if(files.length===1&&supported(files[0])){if(files[0].size>30*1024*1024)setError('Фото должно быть меньше 30 МБ');else{setError('');setPhoto({file:files[0],chat:active});}}else attachMany(files,files.every(supported));return;}try{const data=JSON.parse(e.clipboardData.getData('application/x-volna-emoji+json'));if(data.version!==1||typeof data.text!=='string'||data.text.length>4000||!Array.isArray(data.entities)||data.entities.length>100)return;const edges=boundaries(data.text),entities=data.entities.filter(x=>/^[a-f0-9]{32}$/.test(x.id)&&Number.isSafeInteger(x.start)&&Number.isSafeInteger(x.length)&&x.length>0&&edges.has(x.start)&&edges.has(x.start+x.length));const r=replaceText(draft.text,draft.entities||[],e.currentTarget.selectionStart,e.currentTarget.selectionEnd,data.text,entities);if(r.text.length>4000)return;e.preventDefault();changeDraft({text:r.text,entities:r.entities});selection.current=[r.caret,r.caret];}catch{}}
+ function pasteDraft(e){const files=clipboardFiles(e.clipboardData);if(files.length){e.preventDefault();if(!active||!canSend)return;if(busy||uploading||recording){setError('Дождитесь завершения текущей отправки или записи');return;}if(draft.edit){setError('Сначала завершите редактирование сообщения');return;}if(draft.file||photo||preparing){setError('Сначала отправьте или уберите текущее вложение');return;}const supported=file=>/^image\/(png|jpeg|webp)$/.test(file.type);if(files.length===1&&supported(files[0])){if(files[0].size>30*1024*1024)setError('Фото должно быть меньше 30 МБ');else{setError('');setPhoto({file:files[0],chat:active});}}else attachMany(files,files.every(supported));return;}try{const data=JSON.parse(e.clipboardData.getData('application/x-volna-emoji+json'));if(data.version!==1||typeof data.text!=='string'||data.text.length>4000||!Array.isArray(data.entities)||data.entities.length>100)return;const edges=boundaries(data.text),entities=data.entities.filter(x=>/^[a-f0-9]{32}$/.test(x.id)&&Number.isSafeInteger(x.start)&&Number.isSafeInteger(x.length)&&x.length>0&&edges.has(x.start)&&edges.has(x.start+x.length));const r=replaceText(draft.text,draft.entities||[],e.currentTarget.selectionStart,e.currentTarget.selectionEnd,data.text,entities);if(r.text.length>4000)return;e.preventDefault();changeDraft({text:r.text,entities:r.entities});selection.current=[r.caret,r.caret];}catch{}}
 
  useEffect(()=>window.volnaDesktop?.onShortcut?.(shortcut=>{
   if(document.querySelector('[role="dialog"]:not(.info-panel)'))return;
@@ -779,7 +835,7 @@ function App({demo=false}){
  function dragFiles(e){
   if(!e.dataTransfer.types.includes('Files'))return;
   e.preventDefault();
-  if(!chat||!canSend||recording||busy||uploading||draft.edit||pinsOpen){e.dataTransfer.dropEffect='none';return;}
+  if(!chat||!canSend||recording||busy||uploading||draft.edit||pinsOpen||preparing){e.dataTransfer.dropEffect='none';return;}
   e.dataTransfer.dropEffect='copy';setDragging(dropMode(e));
  }
  function dropFiles(e){
@@ -806,7 +862,7 @@ function App({demo=false}){
  onSave={()=>saveMessage(m)} onPin={()=>action(m,'pin',{pinned:!m.pinned})} onEdit={()=>edit(m)} onDelete={()=>setDeleting(m)}/>}
  {group.length===1&&(appearance.avatars||isCommunity)&&m.sender_id!==me?.id&&!m.deleted_at&&!adjacentMessage(m,displayMessages[messageIndex.get(m.id)+1])&&<span className="message-avatar"><Avatar name={m.sender_name} id={m.sender_id}/></span>}
  {group.length===1&&isCommunity&&!m.deleted_at&&!adjacentMessage(displayMessages[messageIndex.get(m.id)-1],m)&&<div className="sender-name">{chat.kind==='channel'?chat.name:m.sender_name}</div>}
- {forumAll&&!m.deleted_at&&<button className="forum-message-topic" onClick={()=>select(m.chat_id)}>{m.topic_name||'Общие вопросы'} ›</button>}{m.effect&&appearance.animations&&!appearance.powerSaving&&Date.now()-Date.parse(m.created_at)<15000&&<span key={m.id+'effect'} className="message-effect" aria-hidden="true">{m.effect}</span>}{m.deleted_at?<div className="message-text">Сообщение удалено</div>:<>{group.length===1&&m.forwarded_name&&<div className="forward-label">Переслано от {m.forwarded_name}</div>}{group.length===1&&m.reply&&<button className="reply-quote" disabled={m.reply.can_jump===false} onClick={()=>showReply(m.reply,m)}><strong>{m.reply.name}</strong><span>{m.reply.text}</span></button>}{m.attachment&&<Attachment key={m.attachment.id} file={m.attachment} token={token} messageId={m.id} expressionKind={m.expression?.kind} gallery={imageGallery}/>}{m.checklist&&<ChecklistMessage checklist={m.checklist} canCheck={canSend} onCheck={(item,done)=>action(m,'check',{item,done})}/>} {m.poll&&<PollMessage poll={m.poll} userId={me?.id} onVote={option=>action(m,'vote',{option})}/>}{group.length===1&&<MessageText animateEmoji={appearance.animations&&!appearance.powerSaving} largeEmoji={isStandaloneEmojiMessage(m)} text={m.poll||m.checklist?'':m.text} entities={m.emoji_entities||[]} token={token} meta={m.text&&!m.reactions?.length?<MessageMeta message={m} own={m.sender_id===me?.id} chat={chat} timeFormat={appearance.timeFormat}/>:null}/>} {group.length===1&&m.reactions?.length>0&&<div className="message-footer"><MessageReactions message={m} meId={me?.id} token={token} onReact={(m,emoji,active)=>action(m,'react',{emoji,active})} onPeople={(id,emoji)=>setReactionPeople({id,emoji})}/><MessageMeta message={m} own={m.sender_id===me?.id} chat={chat} timeFormat={appearance.timeFormat}/></div>}</>}
+ {forumAll&&!m.deleted_at&&<button className="forum-message-topic" onClick={()=>select(m.chat_id)}>{m.topic_name||'Общие вопросы'} ›</button>}{m.effect&&appearance.animations&&!appearance.powerSaving&&Date.now()-Date.parse(m.created_at)<15000&&<span key={m.id+'effect'} className="message-effect" aria-hidden="true">{m.effect}</span>}{m.deleted_at?<div className="message-text">Сообщение удалено</div>:<>{group.length===1&&m.forwarded_name&&<div className="forward-label">Переслано от {m.forwarded_name}</div>}{group.length===1&&m.reply&&<button className="reply-quote" disabled={m.reply.can_jump===false} onClick={()=>showReply(m.reply,m)}><strong>{m.reply.name}</strong><span>{m.reply.text}</span></button>}{m.attachment&&<Attachment key={m.attachment.id} file={m.attachment} token={token} messageId={m.id} expressionKind={m.expression?.kind} gallery={imageGallery}/>}{m.checklist&&<ChecklistMessage checklist={m.checklist} canCheck={canSend} onCheck={(item,done)=>action(m,'check',{item,done})}/>} {m.poll&&<PollMessage poll={m.poll} userId={me?.id} onVote={option=>action(m,'vote',{option})}/>}{group.length===1&&!(windowsMedia&&m.attachment&&!m.text)&&<MessageText animateEmoji={appearance.animations&&!appearance.powerSaving} largeEmoji={isStandaloneEmojiMessage(m)} text={m.poll||m.checklist?'':m.text} entities={m.emoji_entities||[]} token={token} meta={m.text&&!m.reactions?.length?<MessageMeta message={m} own={m.sender_id===me?.id} chat={chat} timeFormat={appearance.timeFormat}/>:null}/>} {group.length===1&&m.reactions?.length>0&&<div className="message-footer"><MessageReactions message={m} meId={me?.id} token={token} onReact={(m,emoji,active)=>action(m,'react',{emoji,active})} onPeople={(id,emoji)=>setReactionPeople({id,emoji})}/><MessageMeta message={m} own={m.sender_id===me?.id} chat={chat} timeFormat={appearance.timeFormat}/></div>}</>}
  {group.length===1&&(!m.text||m.deleted_at)&&!m.reactions?.length&&<MessageMeta message={m} own={m.sender_id===me?.id} chat={chat} timeFormat={appearance.timeFormat}/>}</article>{selectedIds.size>0&&!m.deleted_at&&<button className="message-select" aria-label="Выбрать сообщение" aria-pressed={selectedIds.has(m.id)} onClick={()=>setSelectedIds(ids=>{const next=new Set(ids);if(next.has(m.id))next.delete(m.id);else next.add(m.id);return next;})}><Icon name="check"/></button>}</div></React.Fragment>)}</MediaGroup></React.Fragment>)),[timeline,unreadStart,pinsOpen,me?.id,chat?.peer_read,chat?.peer_delivered,chat?.allowed_reactions,chat?.kind,chat?.name,active,token,appearance.avatars,appearance.timeFormat,appearance.animations,appearance.powerSaving,isCommunity,moderator,canSend,selectedIds,forumAll,chats]);
  if(token&&!restoring&&cloudAppearanceReady)displayedApp.current=true;
  if(restoring||(!displayedApp.current&&!cloudAppearanceReady&&!cloudAppearanceSaveError))return <main className="auth"><section><p>Подключаемся к VLN…</p>{restoreError&&<><p role="status">{restoreError}</p><button onClick={()=>setRestoreAttempt(value=>value+1)}>Повторить подключение</button></>}</section></main>;
@@ -852,6 +908,11 @@ function App({demo=false}){
  {!pinsOpen&&(newer||!atBottom||returnTo)&&<button className="jump-bottom" aria-label={returnTo?'Вернуться к ответу':'К последним сообщениям'} title={returnTo?'Вернуться к ответу':'К последним сообщениям'} onClick={()=>{
   if(returnTo){jump({id:returnTo});setReturnTo(null);}else latest();
  }}><Icon name={returnTo?'reply':'down'}/>{desktop&&!returnTo&&chat.unread>0&&<span className="jump-count">{chat.unread>999?'999+':chat.unread}</span>}</button>}
+ {preparing&&!pinsOpen&&<div className="windows-preparing-photos">
+  <Icon name="photo"/><span role="status">Подготовка фото · {photoProgress.current} из {photoProgress.total}</span>
+  <progress max={photoProgress.total} value={photoProgress.total===1?undefined:photoProgress.current-1} aria-label="Готовые фото"/>
+  <button type="button" className="icon-button" aria-label="Отменить подготовку фото" onClick={cancelPhotoPreparation}><Icon name="close"/></button>
+ </div>}
  {pinsOpen?<button className="desktop-unpin-all" disabled={!pins.length||unpinBusy||(isCommunity&&!moderator)} onClick={()=>setUnpinAll(true)}>Открепить сообщения · {pins.length}</button>:canSend?<>{(draft.reply||draft.edit||draft.file||uploading)&&<div className="draft-context">{draft.reply&&<div><button className="reply-context-edit" aria-label="Изменить цитату" onClick={()=>editReply(draft.reply,active)}><strong>{draft.reply.quote?'Ответ на цитату ':'Ответ '}{draft.reply.sender_name}</strong><span>{draft.reply.quote?.text||draft.reply.text||draft.reply.attachment?.name||'Исходное сообщение'}</span></button><button aria-label="Отменить ответ" onClick={()=>changeDraft({reply:null})}>×</button></div>}{draft.edit&&<div><strong>Редактирование</strong><span>{draft.edit.text||'Подпись к файлу'}</span><button aria-label="Отменить редактирование" onClick={()=>changeDraft({edit:null})}>×</button></div>}{draft.file&&<div className="draft-files">{[draft.file,...(draft.files||[])].map(file=><div className="draft-file" key={file.id}>{file.raw?<LocalAttachment file={file}/>:<Attachment file={file} token={token}/>}<span>{file.name}</span><button disabled={uploading||busy} aria-label={'Убрать вложение '+file.name} onClick={()=>removeAttachment(file)}><Icon name="close"/></button></div>)}</div>}</div>}
   {formatOpen&&<div className="format-toolbar" role="toolbar" aria-label="Форматирование сообщения">{formattingOptions.map(([kind,title,label])=><button type="button" key={kind} title={title} aria-label={title} onMouseDown={e=>e.preventDefault()} onClick={()=>formatText(kind)}>{label}</button>)}<small>Выделите текст или вставьте заготовку</small></div>}<form className="composer" onSubmit={send}><input hidden type="file" accept="audio/*" ref={musicInput} aria-label="Выбрать музыку" onChange={e=>{const file=e.target.files[0];if(file){if(!file.type.startsWith('audio/'))setError('Выберите аудиофайл');else attach(file);}e.target.value='';}}/><input hidden type="file" multiple accept="image/jpeg,image/png,image/webp,video/mp4,video/webm" ref={photoInput} aria-label="Выбрать фото" onChange={e=>{const selected=Array.from(e.target.files);const f=selected[0];if(selected.length>1||f?.type.startsWith('video/'))attachMany(selected,true);else if(f){if(f.size>30*1024*1024)setError('Фото должно быть меньше 30 МБ');else setPhoto({file:f,chat:active});}e.target.value='';}}/><div className="composer-surface">{!scheduledOpen&&chat?.kind==='direct'&&<BotCommandMenu key={me.id+':'+active} chatId={active} token={token} disabled={busy||uploading||recording} onCommand={sendBotCommand}/>}<ComposerEmojiButton key={active} expanded={emojiOpen} disabled={busy||recording} renderPicker={close=><EmojiPicker userId={me?.id} token={token} onPick={pickEmoji} onCustomPick={pickCustomEmoji} onExpression={sendExpression} onBackspace={eraseEmoji} onClose={close}/>} onPick={pickEmoji} onToggle={()=>{if(window.volnaDesktop){setEmojiDock(true);setInfoOpen(false);}setEmojiOpen(v=>!v);}}/><input hidden type="file" multiple ref={fileInput} aria-label="Выбрать файл" onChange={e=>{attachMany(e.target.files);e.target.value='';}}/>{recording?<RecordingBar stream={recorder.current?.stream} seconds={recordSeconds} onCancel={cancelRecording}/>:<EmojiEditor key={me.id+':'+active+':'+(draft.edit?.id||'new')} token={token} entities={draft.entities||[]} selection={selection} ref={composerInput} onSelect={e=>{selection.current=[e.target.selectionStart,e.target.selectionEnd];}} aria-label="Сообщение" placeholder={draft.edit?'Изменить сообщение…':window.volnaDesktop?'Сообщение…':'Сообщение'} value={draft.text} maxLength={4000} disabled={busy&&!!draft.edit} onChange={e=>{changeDraft({text:e.target.value,...(e.entities?{entities:e.entities}:{})});}} onCopy={copyDraft} onCut={copyDraft} onPaste={pasteDraft} onKeyDown={composerKey} spellCheck onContextMenu={e=>{selection.current=[e.currentTarget.selectionStart,e.currentTarget.selectionEnd];if(window.volnaDesktop?.onFormat)return;e.preventDefault();setEditorMenu({x:e.clientX,y:e.clientY});}}/>}<details className="app-menu attach-menu" key={'attachments:'+active}
  onPointerEnter={e=>{
@@ -870,7 +931,7 @@ function App({demo=false}){
  <summary aria-label="Прикрепить вложение" onClick={e=>{
   const menu=e.currentTarget.parentElement;
   if(menu.open&&menu.dataset.hover){e.preventDefault();delete menu.dataset.hover;}
- }}><Icon name="clip"/></summary><div className="app-menu-content"><button type="button" disabled={busy||uploading||recording||!!draft.edit||!!draft.file} onClick={e=>{e.currentTarget.closest('details').open=false;photoInput.current.click();}}><Icon name="photo"/>Фото или видео</button><button type="button" disabled={busy||uploading||recording||!!draft.edit||!!draft.file} onClick={e=>{e.currentTarget.closest('details').open=false;fileInput.current.click();}}><Icon name="clip"/>Файл</button><button type="button" disabled={busy||uploading||recording||!!draft.edit||!!draft.file} onClick={e=>{e.currentTarget.closest('details').open=false;musicInput.current.click();}}><Icon name="music"/>Музыка</button><button type="button" disabled={scheduledOpen||busy||recording||uploading||!!draft.edit||!!draft.file} onClick={e=>{e.currentTarget.closest('details').open=false;setPollOpen(true);}}><Icon name="poll"/>Опрос</button><button type="button" disabled={scheduledOpen||busy||recording||uploading||!!draft.edit||!!draft.file} onClick={e=>{e.currentTarget.closest('details').open=false;setChecklistOpen(true);}}><Icon name="check"/>Список</button><button type="button" disabled={busy||recording} onClick={e=>{e.currentTarget.closest("details").open=false;setFormatOpen(v=>!v);}}><Icon name="edit"/>Форматирование текста</button></div></details></div>{(!draft.text.trim()&&!draft.file&&!draft.edit||recording)&&<button type="button" className={'icon-button mic-button '+(recording?'recording-active':'')} aria-label={recording?'Нажмите, чтобы отправить голосовое':'Нажмите, чтобы начать запись голосового'} aria-pressed={recording} disabled={busy||uploading||!!draft.file||!!draft.edit} onClick={toggleRecording}><Icon name="mic"/></button>}{!recording&&(!!draft.text.trim()||!!draft.file||!!draft.edit)&&<button className="send-button" onContextMenu={e=>{if(draft.edit)return;e.preventDefault();setSendOptions({x:e.clientX,y:e.clientY});}} onMouseDown={e=>e.preventDefault()} aria-label={draft.edit?'Сохранить изменения':'Отправить сообщение'} disabled={busy||uploading||recording||(!draft.text.trim()&&!draft.file&&!draft.edit)}><Icon name={draft.edit?'check':'send'}/></button>}{emojiOpen&&<EmojiPicker docked={wideDesktop&&emojiDock&&!infoOpen} onDock={wideDesktop&&!infoOpen?()=>setEmojiDock(v=>!v):undefined} onBackspace={eraseEmoji} userId={me?.id} token={token} initialPack={pendingEmojiPack.current} onExpression={sendExpression} onCustomPick={pickCustomEmoji} onPick={pickEmoji} onClose={()=>setEmojiOpen(false)}/>}</form><div className="composer-hint">{recording?'Запись голосового · нажмите микрофон ещё раз для отправки':draftStorageFailed?'Черновик не удалось сохранить на устройстве':draft.text.length>3500?`${draft.text.length} / 4000`:''}</div></>:<div className="channel-readonly"><strong>{chat.topic_closed?'Подтема закрыта':chat.kind==='channel'?'Вы подписаны на канал':'Обсуждение доступно для чтения'}</strong><span>{chat.topic_closed?'История остаётся доступной. Управление — в списке подтем.':'Публикации доступны владельцу и администраторам'}</span></div>}
+ }}><Icon name="clip"/></summary><div className="app-menu-content"><button type="button" disabled={preparing||busy||uploading||recording||!!draft.edit||!!draft.file} onClick={e=>{e.currentTarget.closest('details').open=false;photoInput.current.click();}}><Icon name="photo"/>Фото или видео</button><button type="button" disabled={preparing||busy||uploading||recording||!!draft.edit||!!draft.file} onClick={e=>{e.currentTarget.closest('details').open=false;fileInput.current.click();}}><Icon name="clip"/>Файл</button><button type="button" disabled={preparing||busy||uploading||recording||!!draft.edit||!!draft.file} onClick={e=>{e.currentTarget.closest('details').open=false;musicInput.current.click();}}><Icon name="music"/>Музыка</button><button type="button" disabled={scheduledOpen||busy||recording||uploading||!!draft.edit||!!draft.file} onClick={e=>{e.currentTarget.closest('details').open=false;setPollOpen(true);}}><Icon name="poll"/>Опрос</button><button type="button" disabled={scheduledOpen||busy||recording||uploading||!!draft.edit||!!draft.file} onClick={e=>{e.currentTarget.closest('details').open=false;setChecklistOpen(true);}}><Icon name="check"/>Список</button><button type="button" disabled={busy||recording} onClick={e=>{e.currentTarget.closest("details").open=false;setFormatOpen(v=>!v);}}><Icon name="edit"/>Форматирование текста</button></div></details></div>{(!draft.text.trim()&&!draft.file&&!draft.edit||recording)&&<button type="button" className={'icon-button mic-button '+(recording?'recording-active':'')} aria-label={recording?'Нажмите, чтобы отправить голосовое':'Нажмите, чтобы начать запись голосового'} aria-pressed={recording} disabled={preparing||busy||uploading||!!draft.file||!!draft.edit} onClick={toggleRecording}><Icon name="mic"/></button>}{!recording&&(!!draft.text.trim()||!!draft.file||!!draft.edit)&&<button className="send-button" onContextMenu={e=>{if(draft.edit)return;e.preventDefault();setSendOptions({x:e.clientX,y:e.clientY});}} onMouseDown={e=>e.preventDefault()} aria-label={draft.edit?'Сохранить изменения':'Отправить сообщение'} disabled={preparing||busy||uploading||recording||(!draft.text.trim()&&!draft.file&&!draft.edit)}><Icon name={draft.edit?'check':'send'}/></button>}{emojiOpen&&<EmojiPicker docked={wideDesktop&&emojiDock&&!infoOpen} onDock={wideDesktop&&!infoOpen?()=>setEmojiDock(v=>!v):undefined} onBackspace={eraseEmoji} userId={me?.id} token={token} initialPack={pendingEmojiPack.current} onExpression={sendExpression} onCustomPick={pickCustomEmoji} onPick={pickEmoji} onClose={()=>setEmojiOpen(false)}/>}</form><div className="composer-hint">{recording?'Запись голосового · нажмите микрофон ещё раз для отправки':draftStorageFailed?'Черновик не удалось сохранить на устройстве':draft.text.length>3500?`${draft.text.length} / 4000`:''}</div></>:<div className="channel-readonly"><strong>{chat.topic_closed?'Подтема закрыта':chat.kind==='channel'?'Вы подписаны на канал':'Обсуждение доступно для чтения'}</strong><span>{chat.topic_closed?'История остаётся доступной. Управление — в списке подтем.':'Публикации доступны владельцу и администраторам'}</span></div>}
  </>:window.volnaDesktop?<DesktopWelcome onSearch={()=>setSearchRequest(n=>n+1)} onContacts={()=>setContactsRequest(n=>n+1)}/>:<div className="welcome"><span className="welcome-pill">Выберите чат, чтобы начать общение</span></div>}</section>
  {infoOpen&&chat&&<InfoPanel key={chat.id} onCall={desktop&&!recording&&!demo?startCall:undefined} onSearch={desktop?openChatSearch:undefined} docked={columns.layout.dockInfo} chat={chat} token={token} revision={profileRevision+communityRevision} onClose={()=>setInfoOpen(false)} onProfile={setProfileId} onManage={()=>{setInfoOpen(false);setCommunityModal('manage');}} onPreference={updateChatPreference} onJump={m=>{setInfoOpen(false);jump(m);}}/>}
  {callsOpen&&<CallHistory onNewCall={()=>{setCallsOpen(false);setContactsRequest(v=>v+1);}} token={token} onClose={()=>setCallsOpen(false)} onCall={repeatCall} onSettings={()=>{setCallsOpen(false);setCallSettingsOpen(true);}}/>}
