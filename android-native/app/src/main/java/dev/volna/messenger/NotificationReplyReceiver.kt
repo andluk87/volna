@@ -17,7 +17,7 @@ class NotificationReplyReceiver:BroadcastReceiver(){
   if(parts.size!=3)return
   val ids=parts.map{it.toLongOrNull()?:return}
   if(ids.any{it<=0})return
-  val text=RemoteInput.getResultsFromIntent(intent)?.getCharSequence("volna_reply")?.toString()?.trim()?.takeIf{it.isNotEmpty()&&it.length<=4096}?:return
+  val text=RemoteInput.getResultsFromIntent(intent)?.getCharSequence("volna_reply")?.toString()?.trim()?.takeIf{it.isNotEmpty()&&it.length<=4000}?:return
   val (account,chat,message)=ids
   val pending=goAsync()
   thread(name="volna-watch-reply",isDaemon=true){
@@ -28,7 +28,11 @@ class NotificationReplyReceiver:BroadcastReceiver(){
     val token=NativeCredentials.access(account)
     require(token.isNotBlank()){"Войдите в аккаунт на телефоне"}
     val clientId=nativeNotificationReplyId(account,chat,message,text)
-    NativeApi(BuildConfig.API_BASE_URL,8).send(token,chat,text,replyTo=message,clientId=clientId)
+    val outbox = NativeOutbox(context, account)
+    val item = NativePendingMessage(account, chat, text, reply = message, clientId = clientId)
+    outbox.enqueue(item, false)
+    item.send(NativeApi(BuildConfig.API_BASE_URL,8), token)
+    outbox.remove(item)
     manager.cancel(tag,notificationId)
    }catch(_:Exception){
     runCatching{manager.activeNotifications.firstOrNull{it.tag==tag&&it.id==notificationId}?.let{

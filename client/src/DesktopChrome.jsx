@@ -8,5 +8,5 @@ export default function DesktopChrome(){
   sync();const observer=new MutationObserver(sync);observer.observe(root,{attributes:true,attributeFilter:['data-theme']});
   return()=>observer.disconnect();
  },[bridge,overlay]);
- return overlay?<div className="desktop-titlebar" aria-hidden="true"/>:null;
+ return overlay?<div className="desktop-titlebar" aria-hidden="true"><img src="./icons/icon-192.png" alt=""/>Волна</div>:null;
 }

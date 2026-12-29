@@ -1,10 +1,11 @@
+import {focusTarget} from './focus-target.js';
 import React,{useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {Icon} from './ui';
 export default function PinBanner({pins,onJump,onUnpin,onList}){
  const [selected,setSelected]=useState(null),[busy,setBusy]=useState(false),[pending,setPending]=useState(null);
  const dialog=useRef(null);
- useEffect(()=>{if(!pending)return;dialog.current?.querySelector('button')?.focus();const key=e=>{if(e.key==='Escape'){e.preventDefault();if(!busy)setPending(null);}if(e.key==='Tab'){const buttons=[...dialog.current.querySelectorAll('button:not(:disabled)')];if(!buttons.length){e.preventDefault();return;}const first=buttons[0],last=buttons.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}};document.addEventListener('keydown',key);return()=>{document.removeEventListener('keydown',key);requestAnimationFrame(()=>{if(!document.querySelector('.unpin-dialog'))document.querySelector('.composer [role="textbox"]')?.focus({preventScroll:true});});};},[pending,busy]);
+ useEffect(()=>{if(!pending)return;dialog.current?.querySelector('button')?.focus();const key=e=>{if(e.key==='Escape'){e.preventDefault();if(!busy)setPending(null);}if(e.key==='Tab'){const buttons=[...dialog.current.querySelectorAll('button:not(:disabled)')];if(!buttons.length){e.preventDefault();return;}const first=buttons[0],last=buttons.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}};document.addEventListener('keydown',key);return()=>{document.removeEventListener('keydown',key);requestAnimationFrame(()=>{if(!document.querySelector('.unpin-dialog'))focusTarget('.composer [role="textbox"]',{preventScroll:true});});};},[pending,busy]);
  const pinIds=pins.map(m=>m.id).join(',');
  useEffect(()=>{setSelected(null);},[pinIds]);
  if(!pins.length)return null;

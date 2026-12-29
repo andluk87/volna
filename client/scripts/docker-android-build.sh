@@ -33,28 +33,78 @@ if [ ! -s "$ANDROID_HOME/platforms/android-36/android.jar" ] || [ ! -x "$ANDROID
 else
   echo 'Android SDK: using local repository; no SDK Manager network request.'
 fi
-if [ "$offline" = 0 ]; then
-  echo 'Android dependencies: online mode; existing SDK and Gradle caches are retained.'
-  gradle --no-daemon --stacktrace :app:testDebugUnitTest :app:assembleDebug
-else
-  echo "Android dependencies: trying offline build (ANDROID_BUILD_OFFLINE=$offline)."
-  log="$temporary/volna-offline-build.log"
-  if gradle --offline --no-daemon --stacktrace :app:testDebugUnitTest :app:assembleDebug >"$log" 2>&1; then
-    cat "$log"
-    echo 'Android dependencies: local repository; build completed offline.'
+quarantine_transform() {
+  python3 - "$log" <<'PY'
+import os, re, sys, tempfile
+from pathlib import Path
+
+# Only accept one unambiguous Gradle diagnostic. Stack traces repeat the path.
+home = Path(os.environ.get('GRADLE_USER_HOME', Path.home() / '.gradle'))
+transforms = home / 'caches/8.14.3/transforms'
+errors = set()
+with open(sys.argv[1], errors='replace') as output:
+    for line in output:
+        _, marker, path = line.partition('Could not read workspace metadata from ')
+        if marker:
+            errors.add(path.strip())
+if len(errors) != 1:
+    sys.exit(1)
+match = re.fullmatch(re.escape(str(transforms)) + r'/([0-9a-f]{32})/metadata\.bin', errors.pop())
+if not match:
+    sys.exit(1)
+entry = transforms / match[1]
+try:
+    if not entry.is_dir() or entry.resolve() != entry or (entry / 'metadata.bin').is_symlink():
+        sys.exit(1)
+    quarantine = Path(tempfile.mkdtemp(prefix='volna-quarantine-', dir=transforms.parent))
+    # rename is atomic and refuses to copy across filesystems.
+    entry.rename(quarantine / entry.name)
+except (OSError, RuntimeError) as error:
+    print('Could not quarantine Gradle transform:', error, file=sys.stderr)
+    sys.exit(1)
+print('Quarantined unreadable Gradle transform:', quarantine / entry.name)
+PY
+}
+
+logs=$(mktemp -d "$temporary/volna-gradle.XXXXXXXX")
+log="$logs/output"
+trap 'rm -f "$log" "$logs/status"; rmdir "$logs"' EXIT
+recovered=0
+while :; do
+  status=0
+  if [ "$offline" = 0 ]; then
+    echo 'Android dependencies: online mode; existing SDK and Gradle caches are retained.'
+    # POSIX sh reports tee's exit status. Keep Gradle's result separately.
+    { gradle --no-daemon --stacktrace :app:testDebugUnitTest :app:assembleDebug || status=$?
+      printf '%s\n' "$status" >"$logs/status"
+    } 2>&1 | tee "$log"
+    status=$(cat "$logs/status")
+    [ "$status" -ne 0 ] || break
   else
-    # Offline plugin resolution may report UnknownPluginException without saying "offline".
-    if [ "$offline" = auto ] && grep -Eiq 'offline mode|No cached version|No cached resource|not available for offline|org\.gradle\.api\.plugins\.UnknownPluginException|could not resolve plugin artifact|Plugin \[.*\] was not found in any of the following sources' "$log"; then
-      echo 'Some dependencies are new. Downloading missing packages into the local repository.'
-      echo 'Retrying once online, including Gradle plugin resolution; cached packages are retained.'
-      gradle --no-daemon --stacktrace :app:testDebugUnitTest :app:assembleDebug
-    else
-      cat "$log" >&2
-      if [ "$offline" = 1 ]; then echo 'Strict offline mode: no online retry. Populate the cache with ANDROID_BUILD_OFFLINE=0.' >&2; fi
-      exit 1
+    echo "Android dependencies: trying offline build (ANDROID_BUILD_OFFLINE=$offline)."
+    gradle --offline --no-daemon --stacktrace :app:testDebugUnitTest :app:assembleDebug >"$log" 2>&1 || status=$?
+    if [ "$status" -eq 0 ]; then
+      cat "$log"
+      echo 'Android dependencies: local repository; build completed offline.'
+      break
     fi
   fi
-fi
+  if [ "$recovered" = 0 ] && grep -Fq 'Could not read workspace metadata from ' "$log" && quarantine_transform; then
+    recovered=1
+    echo 'Retrying Gradle once with the same network settings.'
+    continue
+  fi
+  # Offline plugin resolution may report UnknownPluginException without saying "offline".
+  if [ "$offline" = auto ] && grep -Eiq 'offline mode|No cached version|No cached resource|not available for offline|org\.gradle\.api\.plugins\.UnknownPluginException|could not resolve plugin artifact|Plugin \[.*\] was not found in any of the following sources' "$log"; then
+    echo 'Some dependencies are new. Downloading missing packages into the local repository.'
+    echo 'Retrying once online, including Gradle plugin resolution; cached packages are retained.'
+    offline=0
+    continue
+  fi
+  if [ "$offline" != 0 ]; then cat "$log" >&2; fi
+  if [ "$offline" = 1 ]; then echo 'Strict offline mode: no online retry. Populate the cache with ANDROID_BUILD_OFFLINE=0.' >&2; fi
+  exit "$status"
+done
 apk=app/build/outputs/apk/debug/app-debug.apk
 # Check the compiled, merged manifest before exporting an APK for publication.
 permissions=$("$ANDROID_HOME/build-tools/36.0.0/aapt2" dump permissions "$apk")

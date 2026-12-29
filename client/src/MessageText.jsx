@@ -7,7 +7,7 @@ import AnimatedEmoji from './AnimatedEmoji';
 import {animatedEmojiFile} from './animated-emoji.mjs';
 
 function Spoiler({children}){const [revealed,setRevealed]=useState(false);return <button type="button" className={'message-spoiler'+(revealed?' revealed':'')} aria-label={revealed?'Скрыть спойлер':'Показать спойлер'} aria-expanded={revealed} onClick={e=>{e.stopPropagation();setRevealed(v=>!v);}}><span aria-hidden={!revealed}>{children}</span></button>;}
-export default function MessageText({text='',entities=[],token='',meta,largeEmoji=false,animateEmoji=true}){
+export default function MessageText({text='',entities=[],token='',meta=undefined,largeEmoji=false,animateEmoji=true}){
  const [copied,setCopied]=useState(false),timer=useRef(null);useEffect(()=>()=>clearTimeout(timer.current),[]);
  async function copy(value){try{await navigator.clipboard.writeText(value);setCopied(true);clearTimeout(timer.current);timer.current=setTimeout(()=>setCopied(false),1600);}catch{}}
  // Placeholders carry emoji through the same block and inline parser as ordinary text.

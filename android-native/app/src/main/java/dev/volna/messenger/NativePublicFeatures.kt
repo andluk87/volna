@@ -36,7 +36,7 @@ internal fun NativeUsernameEditor(user: VolnaUser, token: String, api: NativeApi
         NativeText("Изменить username", fontSize = 18.sp)
         NativeOutlinedTextField(value,{value=it.take(33)},Modifier.fillMaxWidth(),label={NativeText("@username")},singleLine=true,enabled=!busy)
         NativeText("4–32 символа: латинские буквы, цифры и _. Ник не используется для входа.",color=Muted,fontSize=12.sp)
-        if (user.phone.isNotBlank() && (user.username == user.phone.filter { it.isDigit() } || user.username.startsWith(user.phone.filter { it.isDigit() } + "_"))) NativeText("Первоначальный ник содержит ваш номер телефона. Измените его, чтобы убрать номер из публичной ссылки.",color=Muted,fontSize=13.sp)
+        if (user.phone.isNotBlank() && (user.username == user.phone.filter { it.isDigit() } || user.username.startsWith(user.phone.filter { it.isDigit() } + "_"))) NativeText("Ваш текущий ник содержит номер телефона. Измените его, чтобы убрать номер из публичной ссылки.",color=Muted,fontSize=13.sp)
         result?.let { r ->
             NativeText(r.optString("reason").ifBlank { "@${r.optString("username")} ${if(r.optBoolean("available")) "доступен" else "уже занят"}" },color=if(r.optBoolean("available")) Accent else Muted)
             r.optJSONArray("suggestions")?.let { rows -> for(i in 0 until rows.length()) TextButton(onClick={value=rows.getString(i)},enabled=!busy){NativeText("@${rows.getString(i)}")} }

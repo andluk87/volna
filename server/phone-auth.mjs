@@ -3,7 +3,7 @@ import {androidSmsHashes,maskedPhone} from './sms-message.mjs';
 import {createSmsRouter} from './sms-providers.mjs';
 export {notificoreSender} from './sms-providers.mjs';
 import {readAdminSettings} from './admin-config.mjs';
-import {availablePhoneUsername} from './usernames.mjs';
+import {availableUsername,usernameContainsPhone} from './usernames.mjs';
 import {randomBytes, randomInt, createHash, createHmac, timingSafeEqual} from 'node:crypto';
 const fail=(status,message,code,retryAt)=>Object.assign(new Error(message),{status,...(code?{code}:{}),...(retryAt?{retry_at:retryAt}:{})});
 export const tokenHash=value=>createHash('sha256').update(String(value)).digest('hex');
@@ -46,6 +46,11 @@ export function phoneAuth({db,body,json,userById,auth,disconnect=()=>{},sender,s
   const audit=(event,req,uid=null)=>db.prepare('INSERT INTO auth_audit(event,created,ip,user_id) VALUES(?,?,?,?)').run(event,clock(),ip(req),uid);
   const agent=req=>String(req.headers['user-agent']||'Волна').replace(/[\x00-\x1f\x7f]/g,'').slice(0,160);
   const transaction=callback=>{db.exec('BEGIN IMMEDIATE');try{const result=callback();db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');throw e;}};
+  const checkPhoneChange=(uid,phone)=>{
+    const user=db.prepare('SELECT phone,username FROM users WHERE id=?').get(uid);
+    if(usernameContainsPhone(user.username,phone))throw fail(409,'Сначала измените публичный ник. Он содержит новый номер телефона','PHONE_IN_USERNAME');
+    return user;
+  };
   const issue=(uid,platform,req)=>{
     loginCheck(uid);
     const token=secret(),refresh=secret(),id=secret(),now=clock(),expires=now+3600000;
@@ -114,6 +119,7 @@ export function phoneAuth({db,body,json,userById,auth,disconnect=()=>{},sender,s
       }
       const appHash=v1&&appHashes.includes(data.app_hash)?data.app_hash:'';
       const existingUser=db.prepare('SELECT id FROM users WHERE phone=?').get(phone);if(changing&&existingUser)throw fail(409,'Этот номер уже используется. Аккаунты и переписки не объединяются','PHONE_IN_USE');loginCheck(changing?changeOwner:existingUser?.id);sms.validatePhone(phone);
+      if(changing)checkPhoneChange(changeOwner,phone);
       const settings=readAdminSettings(db);
       const challenge=transaction(()=>{
         const recent=db.prepare('SELECT * FROM sms_challenges WHERE phone=? ORDER BY created DESC LIMIT 1').get(phone);
@@ -163,15 +169,14 @@ export function phoneAuth({db,body,json,userById,auth,disconnect=()=>{},sender,s
         }
         if(changing){
           if(db.prepare('SELECT id FROM users WHERE phone=? AND id<>?').get(row.phone,changeOwner))return {error:fail(409,'Номер уже используется','PHONE_IN_USE')};
-          const old=db.prepare('SELECT phone,username FROM users WHERE id=?').get(changeOwner);
-          const automatic=new RegExp('^'+old.phone.replace(/\D/g,'')+'(?:_[0-9]+)?$').test(old.username);
-          db.prepare('UPDATE users SET phone=?,phone_verified_at=?,username=? WHERE id=?').run(row.phone,clock(),automatic?availablePhoneUsername(db,row.phone):old.username,changeOwner);
+          const old=checkPhoneChange(changeOwner,row.phone);
+          db.prepare('UPDATE users SET phone=?,phone_verified_at=? WHERE id=?').run(row.phone,clock(),changeOwner);
           db.prepare("UPDATE sms_challenges SET status='expired' WHERE phone=? AND status IN ('created','sent') AND id<>?").run(old.phone,row.id);
           db.prepare("UPDATE sms_challenges SET status='verified',used=? WHERE id=?").run(clock(),row.id);audit('phone-changed',req,changeOwner);return {success:true,user:userById(changeOwner,true)};
         }
         let user=db.prepare('SELECT id FROM users WHERE phone=?').get(row.phone);
         loginCheck(user?.id);
-        if(!user){const inserted=db.prepare('INSERT INTO users(username,name,phone,profile_setup_required) VALUES(?,?,?,1)').run(availablePhoneUsername(db,row.phone),'',row.phone);user={id:Number(inserted.lastInsertRowid)};}
+        if(!user){const inserted=db.prepare('INSERT INTO users(username,name,phone,profile_setup_required) VALUES(?,?,?,1)').run(availableUsername(db),'',row.phone);user={id:Number(inserted.lastInsertRowid)};}
         db.prepare('UPDATE users SET phone_verified_at=? WHERE id=?').run(clock(),user.id);
         db.prepare("UPDATE sms_challenges SET status='verified',used=? WHERE id=?").run(clock(),row.id);
         return issue(user.id,'android',req);

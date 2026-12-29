@@ -2,6 +2,14 @@ import React,{useState,useEffect,useRef} from 'react';
 import ExpressionPicker from './ExpressionPicker';
 import EmojiCatalog from './EmojiCatalog';
 import {Icon} from './ui';
+let catalogRequest;
+function loadCatalog(){
+ // Keep the search data out of the JavaScript parser and cache it across pickers.
+ if(!catalogRequest)catalogRequest=fetch(new URL('./reaction-emoji.json',import.meta.url))
+  .then(response=>{if(!response.ok)throw Error('Emoji catalog unavailable');return response.json();})
+  .catch(error=>{catalogRequest=null;throw error;});
+ return catalogRequest;
+}
 const categoryIcons={'Недавние':'history','Избранные':'star','Лица':'smile','Люди':'group','Природа':'nature','Еда':'food','Места':'travel','Занятия':'sport','Предметы':'idea','Символы':'heart','Флаги':'flag'};
 const groups={
  'Лица':[['😀','улыбка smile happy'],['😂','смех laugh'],['🤣','сильный смех rofl'],['😊','радость happy'],['🥰','любовь love'],['😍','влюблён love'],['😘','поцелуй kiss'],['😎','круто cool'],['🥳','праздник party'],['🤔','думаю think'],['😴','сон sleep'],['😭','слёзы cry'],['😢','грусть sad'],['😡','злость angry'],['😱','страх fear'],['🤯','шок shock'],['🙃','ирония irony'],['😉','подмигнуть wink'],['😅','смех laugh'],['🤗','обнимаю hug']],
@@ -17,7 +25,7 @@ for(const emoji of ['😃','😄','😁','😆','🙂','🫠','😇','🤩','�
 export default function EmojiPicker({onPick,onClose,token,onExpression,onCustomPick,initialPack,userId,onBackspace,docked=false,onDock,reaction=false}){
  const root=useRef(null),[editing,setEditing]=useState(false),[tab,setTab]=useState(initialPack?'custom':'emoji');
  const [catalog,setCatalog]=useState(groups),[visibleCount,setVisibleCount]=useState(140);
- useEffect(()=>{let alive=true;import('./reaction-emoji.json').then(({default:data})=>{
+ useEffect(()=>{let alive=true;loadCatalog().then(data=>{
   if(!alive)return;const names={faces:'Лица',people:'Люди',animals:'Природа',food:'Еда',travel:'Места',activities:'Занятия',objects:'Предметы',symbols:'Символы',flags:'Флаги'};
   const next=Object.fromEntries(Object.keys(groups).map(name=>[name,[]]));for(const [emoji,label,group,keywords] of data.entries)next[names[group]||'Символы'].push([emoji,label,keywords]);setCatalog(next);
  }).catch(()=>{});return()=>{alive=false;};},[reaction]);

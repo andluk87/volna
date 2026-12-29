@@ -8,9 +8,11 @@ import {Capacitor} from '@capacitor/core';
 import {Icon} from './ui';
 import {fileBlob} from './api';
 import AudioPlayer from './AudioPlayer';
-import PhotoViewer from './PhotoViewer';
+
 import {shareMedia} from './media';
-export default function Attachment({file,token,gallery=[],messageId=null,transcript='',expressionKind=null}){
+import deferredPanel from './deferredPanel';
+const PhotoViewer=deferredPanel(()=>import('./PhotoViewer'));
+export default function Attachment({file,token,gallery=[],messageId=null,expressionKind=null}){
  const photoActions=useContext(PhotoActionsContext);
  const root=useRef(null),[visible,setVisible]=useState(()=>typeof IntersectionObserver!=='function');
  useEffect(()=>{if(visible||typeof IntersectionObserver!=='function')return;const observer=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)){setVisible(true);observer.disconnect();}},{rootMargin:'200px'});if(root.current)observer.observe(root.current);return()=>observer.disconnect();},[visible]);
@@ -25,7 +27,7 @@ export default function Attachment({file,token,gallery=[],messageId=null,transcr
  return <div ref={root} className={'attachment '+(photo?'photo-attachment':audio?'audio-attachment':'document-attachment')+(expression?' expression-attachment':'')}>
  {error&&<button className="media-error" onClick={()=>setAttempt(v=>v+1)}>Повторить: {error}</button>}
  {photo&&(url?<button className="image-open" aria-label={'Открыть изображение '+file.name} onClick={openMedia}><img src={url} alt={file.name} loading="lazy" onError={()=>setError('Изображение не поддерживается')}/></button>:<button className="photo-placeholder" disabled={loading} onClick={()=>setAttempt(v=>v+1)}><Icon name="photo"/>{loading?'Загружаем фото…':'Загрузить фото'}</button>)}
- {audio&&(voice?(url?<AudioPlayer size={file.size} url={url} name={file.name} voice={voice} messageId={voice?messageId:null} token={token} transcript={voice?transcript:''}/>:<button className="voice-placeholder" disabled={loading} onClick={()=>setAttempt(v=>v+1)}><Icon name="play"/>{loading?'Загрузка аудио…':voice?'Загрузить голосовое':'Загрузить аудио'}</button>):<MusicBubble file={file} token={token} messageId={messageId}/>)}
+ {audio&&(voice?(url?<AudioPlayer size={file.size} url={url} name={file.name} voice={voice} messageId={voice?messageId:null} token={token}/>:<button className="voice-placeholder" disabled={loading} onClick={()=>setAttempt(v=>v+1)}><Icon name="play"/>{loading?'Загрузка аудио…':voice?'Загрузить голосовое':'Загрузить аудио'}</button>):<MusicBubble file={file} token={token} messageId={messageId}/>)}
  {!url&&file.mime.startsWith('video/')&&!expression&&<button className="video-placeholder" aria-label={'Открыть видео '+file.name} disabled={loading} onClick={openMedia}><Icon name="play"/><span>Открыть видео</span></button>}
  {url&&file.mime.startsWith('video/')&&!expression&&<button onClick={openMedia}>Открыть видео</button>}
  {url&&file.mime.startsWith('video/')&&<video src={url} controls={!expression} autoPlay={expression} loop={expression} muted={expression} playsInline preload="metadata"/>}

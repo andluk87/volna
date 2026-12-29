@@ -7,7 +7,8 @@ ENV ELECTRON_SKIP_BINARY_DOWNLOAD=1
 COPY client/package*.json ./
 RUN npm ci --no-audit --no-fund
 COPY client/ ./
-RUN npm run build
+# A restrictive host umask may leave copied assets unreadable by nginx.
+RUN npm run build && chmod -R a+rX /app/dist
 FROM nginx:1.28-alpine
 COPY docker/nginx.conf /etc/nginx/conf.d/default.conf
 # Validate syntax during build without requiring Compose upstream DNS.

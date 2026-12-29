@@ -7,7 +7,7 @@
 .quick-emoji-grid>button{min-width:0;width:100%;height:32px;padding:2px;font-size:23px;border-radius:6px;background:transparent}
 .quick-emoji-grid>button:hover,.quick-emoji-grid>button:focus-visible{background:var(--hover)}
 .quick-emoji-popup>.quick-emoji-more{display:block;width:100%;margin-top:5px;padding:7px;color:var(--accent);font-size:12px}
-/* A click opens the full Windows drawer at the right, including smaller windows. */
+/* Only reserve the full right column when it fits alongside the resized conversation. */
 [data-desktop=true] .composer>.emoji-panel.emoji-docked{position:fixed;left:auto;right:0;top:0;bottom:0;width:min(300px,calc(100vw - 40px));height:100dvh;max-height:100dvh;border-radius:0;border-left:1px solid var(--border);box-shadow:-3px 0 15px #0002;z-index:100}
 [data-desktop=true] body:has(.call-panel.call-minimized) .composer>.emoji-panel.emoji-docked{top:44px;height:calc(100dvh - 44px)}
 @media(max-width:600px){.composer-emoji-control{flex-basis:36px}.composer-emoji-control>.composer-emoji{width:36px;min-width:36px;padding:6px}}

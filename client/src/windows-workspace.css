@@ -1,0 +1,148 @@
+/* Desktop workspace. Preserve personal colours, wallpaper, message size and density. */
+:root[data-desktop=true]{
+ --desktop-bar:58px;--desktop-blue:#69baff;--desktop-blue-ink:#0b2440;
+ --panel:#152234;--bg:#0e1929;--input:#213249;--hover:#20334a;
+ --text:#edf4fd;--muted:#a3b6cd;--border:#b8d7ff1a;--in:#1e3046;
+ --out:color-mix(in srgb,var(--accent) 32%,#163557);
+ --desktop-active:color-mix(in srgb,var(--accent) 24%,var(--panel));
+}
+:root[data-desktop=true][data-theme=light]{
+ --desktop-blue:#0968c4;--desktop-blue-ink:white;
+ --panel:white;--bg:#ecf2f8;--input:#eff3f8;--hover:#f1f5fa;
+ --text:#17263a;--muted:#60748d;--border:#1238591c;--in:white;
+ --out:color-mix(in srgb,var(--accent) 13%,white);
+ --desktop-active:color-mix(in srgb,var(--accent) 14%,var(--panel));
+}
+:root[data-desktop=true] :is(button,summary,[tabindex="0"]):focus-visible{outline:2px solid var(--desktop-blue);outline-offset:-3px}
+:root[data-desktop=true] .app:after{opacity:.048}
+:root[data-desktop=true][data-theme=light] .app:after{opacity:.059}
+:root[data-desktop=true] .app :is(.sidebar-head,.conversation-head){
+ height:var(--desktop-bar);min-height:var(--desktop-bar);border-bottom:1px solid var(--border);
+ background:var(--panel);gap:8px;padding:8px 12px
+}
+:root[data-desktop=true] .sidebar-head>.search{
+ height:36px;flex:1;min-width:0;padding:0 12px;background:var(--input);color:var(--muted);
+ border:1px solid transparent;border-radius:11px;gap:8px
+}
+[data-desktop=true] .sidebar-head>.search input{padding:0;min-width:0;background:none;color:var(--text);font:inherit;font-size:14px}
+[data-desktop=true] .sidebar-head>.search input::placeholder{color:var(--muted);opacity:1}
+:root[data-desktop=true] .sidebar-head>.search:focus-within{border-color:var(--desktop-blue);background:var(--panel);box-shadow:0 0 0 2px color-mix(in srgb,var(--desktop-blue) 10%,transparent)}
+[data-desktop=true] .sidebar-head .desktop-write{color:var(--desktop-blue);flex:0 0 34px;width:34px;height:34px;border-radius:10px}
+[data-desktop=true] .sidebar-head .desktop-write svg{width:21px;height:21px}
+[data-desktop=true] .main-menu>summary{border-radius:9px}
+[data-desktop=true] .sidebar .chat-list{scrollbar-width:thin;scrollbar-color:transparent transparent}
+[data-desktop=true] .sidebar .chat-list:hover{scrollbar-color:color-mix(in srgb,var(--muted) 45%,transparent) transparent}
+[data-desktop=true] .chat-list .archive-entry:has(.archive-avatar){height:58px;justify-content:flex-start;gap:12px;padding:6px 12px}
+[data-desktop=true] .chat-list .archive-entry>span{margin:0}
+[data-desktop=true] .chat-list .archive-entry .archive-avatar{background:var(--input);color:var(--muted);height:42px;width:42px;flex-basis:42px;margin-inline:2px}
+[data-desktop=true] .chat-list .archive-entry .archive-avatar svg{width:23px;height:23px}
+[data-desktop=true] .archive-entry .archive-copy{flex:auto;display:flex;align-items:center;justify-content:space-between}
+[data-desktop=true] .archive-entry .archive-copy strong{font-size:15px;font-weight:550}
+[data-desktop=true] .archive-entry .archive-copy small{color:var(--muted)}
+[data-desktop=true] .chat-list .archive-entry:hover{background:var(--hover)}
+[data-desktop=true] .chat-list .filter-return{height:42px;width:100%;margin:0;padding:0 12px;display:flex;align-items:center;gap:10px;color:var(--desktop-blue);background:var(--panel);font-size:14px}
+[data-desktop=true] .filter-return svg{width:21px;height:21px}
+[data-desktop=true] .chat-list .chat-row-wrap .chat-row{padding-inline:12px}
+[data-desktop=true] .chat-list .chat-row-wrap:hover .chat-row:not(.active){background:var(--hover)}
+:root[data-desktop=true] .chat-list .chat-row-wrap.active .chat-row{
+ background:var(--desktop-active);color:var(--text);box-shadow:inset 3px 0 var(--desktop-blue)
+}
+[data-desktop=true] .chat-list .chat-row .chat-copy strong{font-size:15px;line-height:21px;font-weight:600;color:var(--text)}
+[data-desktop=true] .chat-list .chat-row .chat-copy p{color:var(--muted);font-size:14px;line-height:21px}
+[data-desktop=true] .chat-row-wrap.active .chat-copy p{color:color-mix(in srgb,var(--text) 78%,var(--panel))}
+[data-desktop=true] .chat-list .chat-row .chat-copy time{color:var(--muted);font-variant-numeric:tabular-nums}
+[data-desktop=true] .chat-list .chat-row .chat-indicators{color:var(--muted);max-width:48%}
+[data-desktop=true] .chat-list .chat-indicators .badge:not(.unread-dot){background:#1173ce;color:white;line-height:19px;font-weight:600}
+[data-desktop=true] .chat-list .muted .chat-indicators .badge:not(.unread-dot){background:var(--muted);color:var(--panel)}
+[data-desktop=true] .chat-row-wrap.active .chat-actions>summary{color:var(--text)}
+[data-desktop=true] .chat-row-wrap .chat-actions{right:6px}
+[data-desktop=true] .chat-row-wrap:is(:hover,:has(.chat-actions[open]),:focus-within) time{visibility:hidden}
+[data-desktop=true] .chat-actions-content{max-height:calc(100dvh - var(--window-titlebar-height,0px) - 16px);overflow-y:auto}
+@media(min-width:761px){
+ :root[data-desktop=true] .app .sidebar.desktop-folder-sidebar{grid-template-rows:var(--desktop-bar) auto minmax(0,1fr) auto}
+ [data-desktop=true] .desktop-folder-sidebar>.sidebar-head .main-menu{top:calc((var(--desktop-bar) - 32px)/2)}
+}
+[data-desktop=true] .desktop-folder-rail>button.selected{box-shadow:inset 3px 0 var(--accent)}
+
+/* Empty conversations and the header use the available column, even at 200% zoom. */
+[data-desktop=true] .desktop-welcome{display:flex;align-items:center;justify-content:center;flex-direction:column;flex:1;min-height:0;padding:20px;overflow:auto;text-align:center;background:var(--bg);color:var(--text)}
+.desktop-welcome-island{width:min(236px,72%,45vh);aspect-ratio:1.55;border-radius:50% / 56% 56% 44% 44%;overflow:hidden;margin:0 auto 22px;flex-shrink:0}
+.desktop-welcome h1{font-size:24px;line-height:1.25;letter-spacing:-.02em;margin:0;font-weight:600}
+.desktop-welcome p{font-size:15px;line-height:1.5;margin:9px auto 23px;color:var(--muted);max-width:290px}
+.desktop-welcome-actions{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:10px}
+.desktop-welcome-actions button{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:40px;padding:8px 14px;background:var(--panel);color:var(--text);border:1px solid var(--border);border-radius:10px;font-size:14px;font-weight:500}
+.desktop-welcome-actions button:first-child{background:#086bdc;color:white;border-color:transparent}
+.desktop-welcome-actions button:hover{border-color:var(--desktop-blue)}
+.desktop-welcome-actions button:first-child:hover{background:#005fc8}
+.desktop-welcome-actions kbd{font:12px var(--plain-app-font);background:#ffffff25;border-radius:5px;padding:3px 5px}
+.desktop-welcome-actions svg{height:19px;width:19px}
+@media(max-height:460px){.desktop-welcome-island{display:none}}
+:root[data-desktop=true] .conversation-head .chat-header-person{min-width:0;flex:1;display:flex;align-items:center;gap:11px;padding:0;text-align:left}
+[data-desktop=true] .conversation-head .chat-header-person>.avatar{display:grid;width:38px;height:38px;flex:0 0 38px;place-items:center;font-size:15px}
+[data-desktop=true] .chat-header-person .avatar>svg{width:22px;height:22px}
+[data-desktop=true] .chat-header-person>span:not(.avatar){min-width:0;display:grid;gap:2px}
+[data-desktop=true] .chat-header-person>span :is(strong,small){display:block;font-size:15px;font-weight:600;line-height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+[data-desktop=true] .chat-header-person>span small{color:var(--muted);font-size:12px;line-height:17px;font-weight:400}
+[data-desktop=true] .conversation-head :is(.icon-button,summary){flex:0 0 35px;width:35px;height:35px;color:var(--muted);border-radius:9px}
+[data-desktop=true] :is(.sidebar-head,.conversation-head) :is(.icon-button,summary):hover{background:var(--hover);color:var(--desktop-blue)}
+[data-desktop=true] .conversation .pin-banner{min-width:0;padding-inline:12px;background:var(--panel)}
+[data-desktop=true] .conversation .composer{padding-inline:6px;box-shadow:0 -1px var(--border)}
+[data-desktop=true] .conversation .composer .emoji-editor{font-size:max(var(--message-size),14px)}
+[data-desktop=true] .conversation .composer .send-button{color:var(--desktop-blue)}
+[data-desktop=true] .conversation .composer>.emoji-panel:not(.emoji-docked){right:0;max-width:100%;border:1px solid var(--border);border-radius:14px}
+[data-desktop=true] .messages .message-row>.message:not(.expression-bubble,.media-voice,.message-selected){padding-inline:11px}
+[data-desktop=true] .messages .message:not(.expression-bubble) .message-meta{font-size:11px;font-variant-numeric:tabular-nums}
+[data-desktop=true] .app .info-panel{border-left:1px solid var(--border)}
+[data-desktop=true] .info-panel>header{min-height:var(--desktop-bar);padding:0 14px;border-bottom:1px solid var(--border)}
+[data-desktop=true] .info-panel>header h2{font-size:17px;font-weight:600}
+[data-desktop=true] .info-panel .info-person>.avatar{width:90px;height:90px;font-size:31px}
+[data-desktop=true] .info-panel .info-person h2{font-size:21px}
+[data-desktop=true] .info-panel .info-tabs{scrollbar-width:thin;overflow-x:auto}
+[data-desktop=true] .info-panel .info-tabs button{font-size:13px;padding:0 9px;min-width:fit-content}
+[data-desktop=true] .info-media-grid .file-label{display:none}
+@media(max-width:480px){
+ :root[data-desktop=true] .app .conversation-head{padding-inline:6px;gap:3px}
+ [data-desktop=true] .conversation-head .chat-header-person>.avatar{width:32px;height:32px;flex-basis:32px;font-size:13px}
+ [data-desktop=true] .app .messages{padding-inline:10px}
+ [data-desktop=true] .app.chat-open .search-sidebar{inset:var(--window-titlebar-height,0px) 0 0;height:auto}
+}
+@media(max-width:360px){[data-desktop=true] .conversation-head .chat-header-person>.avatar{display:none}}
+
+/* The account and settings pages live inside an independently scrollable dialog. */
+[data-desktop=true] .modal.desktop-add-account{padding:0;overflow:hidden;width:min(460px,calc(100vw - 24px))}
+[data-desktop=true] .desktop-add-account>header{margin:0;padding:8px 16px;min-height:52px}
+[data-desktop=true] .desktop-add-account .desktop-login{grid-template-columns:1fr;grid-template-rows:1fr;height:min(570px,calc(100dvh - var(--window-titlebar-height,0px) - 120px))}
+[data-desktop=true] .desktop-add-account .desktop-login-art{display:none}
+[data-desktop=true] .desktop-add-account .desktop-login-nav{position:sticky;top:0;background:var(--dl-bg)}
+[data-desktop=true] .desktop-add-account .desktop-login-nav button{background:transparent;color:var(--dl-muted)}
+:root[data-desktop=true] .modal.desktop-settings-dialog{
+ width:min(464px,calc(100vw - 24px));height:min(740px,calc(100dvh - var(--window-titlebar-height,0px) - 40px));
+ max-height:calc(100dvh - var(--window-titlebar-height,0px) - 40px);border-radius:16px;background:var(--panel);padding:0
+}
+[data-desktop=true] .desktop-settings-dialog .settings-sidebar{display:flex;flex-direction:column;min-width:0;min-height:0;height:100%;background:var(--panel)}
+[data-desktop=true] .settings-sidebar .sidebar-page-head{flex-shrink:0;justify-content:flex-start;gap:12px;padding:8px 16px;border-bottom:1px solid var(--border)}
+[data-desktop=true] .settings-sidebar .sidebar-page-head h2{font-size:19px;font-weight:600;line-height:1.25;margin:0}
+[data-desktop=true] .settings-sidebar[data-screen=settings] .sidebar-page-head button{order:1;margin-left:auto}
+[data-desktop=true] .settings-sidebar[data-screen=settings] .sidebar-page-head{padding-left:24px}
+[data-desktop=true] .desktop-settings-dialog .sidebar-page-scroll{flex:1;min-height:0;overflow-y:auto;scrollbar-width:thin}
+[data-desktop=true] .settings-sidebar[data-screen=settings] .sidebar-page-scroll{padding:8px 12px 14px}
+[data-desktop=true] .settings-sidebar .settings-account{display:grid;grid-template-columns:56px minmax(0,1fr);column-gap:13px;width:100%;padding:12px!important;margin-bottom:8px;border-radius:10px}
+[data-desktop=true] .settings-account .avatar{width:56px;height:56px;font-size:20px}
+[data-desktop=true] .settings-account :is(strong,small){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+[data-desktop=true] .settings-sidebar .settings-row{min-height:41px;font-size:14px;display:flex;align-items:center;justify-content:flex-start;gap:14px;padding:8px 12px;border-radius:10px}
+[data-desktop=true] .settings-sidebar :is(.settings-row,.settings-account):hover{background:var(--hover)}
+[data-desktop=true] .settings-sidebar .settings-row>svg{color:var(--desktop-blue)}
+[data-desktop=true] .settings-sidebar .settings-row .settings-chevron{margin-left:auto;width:16px;height:16px;transform:rotate(-90deg);color:var(--muted)}
+[data-desktop=true] .settings-row.danger>svg{color:inherit}
+[data-desktop=true] .settings-sidebar .settings-divider{height:1px;background:var(--border);margin:10px 12px}
+.desktop-settings-updates{border-block:1px solid var(--border);margin:10px 0;padding:14px 12px 12px;display:grid;gap:10px}
+.desktop-settings-updates :is(h3,p){margin:0}
+.desktop-settings-updates h3{font-size:15px}
+.desktop-settings-updates .setting-check{display:flex;gap:8px;align-items:center;font-size:14px}
+.desktop-settings-updates input{width:16px;height:16px;accent-color:var(--accent)}
+.desktop-settings-updates button{background:var(--input);color:var(--desktop-blue);border-radius:8px;min-height:36px;font-size:14px;border:0}
+.desktop-settings-updates .muted-note{font-size:13px;line-height:1.45;color:var(--muted)}
+[data-desktop=true] .main-menu .menu-account .avatar{font-size:19px}
+[data-desktop=true] .main-menu .menu-account{background:var(--input)}
+[data-desktop=true] .main-menu .menu-account small{color:var(--muted)}
+[data-window-frame=overlay] .demo-banner{z-index:20001;top:0;bottom:auto;height:var(--window-titlebar-height);line-height:var(--window-titlebar-height);padding:0;font-size:11px;opacity:1;color:var(--muted)}

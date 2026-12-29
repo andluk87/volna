@@ -138,7 +138,13 @@ internal fun NativeIncomingShareDialog(share: NativeIncomingShare, chats: List<V
                     scope.launch {
                         try {
                             val nonce = UUID.nameUUIDFromBytes((share.id + ":" + destination.id).toByteArray()).toString()
-                            val sent = withContext(Dispatchers.IO) { api.send(token, destination.id, submittedText.orEmpty(), null, null, nonce) }
+                            val sent = withContext(Dispatchers.IO) {
+                                val account = NativeCredentials.accountId(token)
+                                val outbox = NativeOutbox(context, account)
+                                val item = NativePendingMessage(account, destination.id, submittedText.orEmpty(), clientId = nonce)
+                                outbox.enqueue(item, false)
+                                item.send(api, token).also { outbox.remove(item) }
+                            }
                             onTextSent(destination, sent)
                         } catch (cancelled: CancellationException) { throw cancelled }
                         catch (problem: Exception) { failure = problem.message ?: "Не удалось отправить" }

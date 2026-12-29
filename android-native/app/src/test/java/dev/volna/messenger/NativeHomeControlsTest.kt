@@ -65,4 +65,26 @@ class NativeHomeControlsTest {
         compose.onNodeWithText("Отмена").performClick()
         compose.runOnIdle { assertTrue(dismissed) }
     }
+
+    @Test fun unsentMessageCanBeRetriedOrRemovedOnlyAfterConfirmation() {
+        var retries = 0
+        var removals = 0
+        var next = 0
+        content {
+            VolnaTheme(NativeAppearance(), updateSystemBars = false) {
+                NativePendingMessageBar("pending", "Давно не виделись", 0, 2, false,
+                    onNext = { next++ }, onRetry = { retries++ }, onRemove = { removals++ })
+            }
+        }
+        compose.onNodeWithText("Давно не виделись").assertIsDisplayed()
+        compose.onNodeWithText("Далее").performClick()
+        compose.onNodeWithContentDescription("Повторить отправку сообщения").performClick()
+        compose.runOnIdle { assertEquals(1, next); assertEquals(1, retries) }
+        compose.onNodeWithContentDescription("Удалить из очереди").performClick()
+        compose.onNodeWithText("Отмена").performClick()
+        compose.runOnIdle { assertEquals(0, removals) }
+        compose.onNodeWithContentDescription("Удалить из очереди").performClick()
+        compose.onNodeWithText("Удалить").performClick()
+        compose.runOnIdle { assertEquals(1, removals) }
+    }
 }

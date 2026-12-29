@@ -31,3 +31,15 @@ internal class NativeVoiceGesture {
     }
     fun release(heldMs: Long): String = when { cancelled -> "cancel"; locked || heldMs < 250 -> "lock"; else -> "send" }
 }
+
+/** A poll may finish after a live event, an edit, clearing history or loading an older page. */
+internal fun nativeMergeHistory(
+    requested: List<VolnaMessage>,
+    current: List<VolnaMessage>,
+    fresh: List<VolnaMessage>
+): List<VolnaMessage>? {
+    if (requested != current) return null
+    if (fresh.size < 50) return fresh
+    val overlap = current.indexOfFirst { it.id == fresh.first().id }
+    return if (overlap < 1) fresh else (current.take(overlap) + fresh).takeLast(1000)
+}

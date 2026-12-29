@@ -39,3 +39,6 @@
 [data-window-frame=overlay] .auth{min-height:calc(100dvh - var(--window-titlebar-height))}
 [data-window-frame=overlay] .call-panel:not(.call-minimized){height:calc(100dvh - var(--window-titlebar-height))}
 [data-window-frame=overlay] .auth{height:calc(100dvh - var(--window-titlebar-height));min-height:0;overflow-y:auto}
+
+.desktop-titlebar{display:flex;align-items:center;gap:7px;padding:0 10px;color:var(--text);font:500 12px var(--plain-app-font,"Segoe UI",sans-serif)}
+.desktop-titlebar img{width:16px;height:16px;pointer-events:none}

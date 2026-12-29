@@ -31,3 +31,4 @@ html,body,#root{height:100%;width:100%;overflow:hidden}body{font-size:15px}butto
 .message .reactions button.mine{background:color-mix(in srgb,var(--accent) 32%,transparent)}
 .message .reaction-avatars .avatar{width:18px;height:18px;font-size:9px}
 .reaction-picker button[aria-pressed=true],.more-reactions button[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 28%,transparent);border-radius:12px}
+.info-panel .info-media-grid{grid-template-columns:repeat(var(--gallery-columns,3),minmax(0,1fr))}.info-media-month{grid-column:1/-1;margin:12px 0 4px;font-size:14px;text-transform:capitalize}.gallery-filters{display:flex;flex-wrap:wrap;gap:4px;padding:8px}.gallery-filters button{border-radius:10px;padding:6px}.gallery-filters button[aria-pressed=true]{background:var(--accent);color:#fff}

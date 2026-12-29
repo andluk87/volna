@@ -269,7 +269,7 @@ internal fun NativeSessionsScreen(token: String, api: NativeApi, onScanQr: () ->
     LaunchedEffect(token, retry) { busy = true; try { load(); error = "" } catch (cancelled: CancellationException) { throw cancelled } catch (problem: Exception) { error = problem.message ?: "Устройства недоступны" } finally { busy = false } }
     NativeFullScreen("Безопасность · Активные сеансы", onDismiss) {
         TextButton(onClick = onScanQr, modifier = Modifier.padding(horizontal = 12.dp)) { Icon(Icons.Outlined.QrCodeScanner, null); NativeText("Сканировать QR", Modifier.padding(start = 8.dp)) }
-        NativeText("Имя, описание, фото и @username публичны. Пользователя можно найти по полному номеру телефона; первоначальный ник содержит этот номер. Вход на новом устройстве подтверждайте только по своему QR.", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
+        NativeText("Имя, описание, фото и @username публичны. Номер телефона не добавляется в ник при регистрации. Найти человека можно по полному номеру. Подтверждайте вход только по QR-коду своего устройства.", color = Muted, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
         if (error.isNotBlank()) NativeConnectionNotice(error) { retry++ }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

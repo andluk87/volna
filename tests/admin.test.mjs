@@ -46,6 +46,8 @@ test('admin SMS cooldown, five attempts and expiry never issue a session',async 
 });
 test('blocking revokes normal sessions and refresh, protects administrator, settings affect new registration',async t=>{
  const f=await fixture(t);await f.login();const u=await f.user(),a=await f.user('+79681411241');
+ assert.equal((await f.admin('users/'+u.user.id,{username:'user_'+u.user.phone.slice(1),name:'Тест',bio:'',avatar_hidden:false,reason:'Профиль'})).status,400);
+ assert.equal((await f.call('/me',undefined,u.token)).data.username,u.user.username);
  assert.equal((await f.admin('users/'+a.user.id+'/block',{blocked:true,reason:'test'})).status,403);
  assert.equal((await f.admin('users/'+a.user.id+'/anonymize',{confirm:String(a.user.id),reason:'test'})).status,403);
  assert.equal((await f.admin('users/'+u.user.id+'/block',{blocked:true})).status,400);
@@ -100,6 +102,8 @@ test('community owners and membership, announcement, device revocation and maint
  assert.ok(topic.id);assert.equal((await f.call('/chats/'+topic.id+'/messages',{text:'Обход',client_id:randomUUID()},b.token)).status,403);
  assert.equal(Boolean((await f.call('/chats',undefined,b.token)).data.find(c=>c.id===topic.id).can_send),false);
  const announcement=await f.admin('announcement',{text:'Новости',confirm:'SEND',reason:'Обновление'});assert.equal(announcement.status,200,JSON.stringify(announcement.data));assert.equal(announcement.data.recipients,2);
+ const [notice]=(await f.call('/chats/'+announcement.data.chat_id+'/messages',undefined,a.token)).data;
+ assert.match(notice.sender_username,/^user_[a-z]{12}$/);
  assert.ok((await f.call('/chats',undefined,a.token)).data.some(c=>c.id===announcement.data.chat_id));
  const devices=(await f.admin('devices')).data.items;const device=devices.find(d=>d.user_id===b.user.id);assert.equal((await f.admin('devices/'+device.id+'/revoke',{reason:'Потерян телефон'})).status,200);assert.equal((await f.call('/me',undefined,b.token)).status,401);
  assert.equal((await f.admin('settings',{settings:{...defaultAdminSettings,maintenance:true},reason:'Обновление'})).status,200);

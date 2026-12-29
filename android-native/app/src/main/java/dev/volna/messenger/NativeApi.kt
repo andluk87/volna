@@ -59,7 +59,7 @@ data class VolnaMessage(
     val forwardedName: String? = null,
     val attachmentSize: Long = 0, val albumId: String? = null, val chatId: Long = 0,
     val expressionKind: String? = null, val expressionId: String? = null,
-    val emojiEntities: List<NativeEmojiEntity> = emptyList(), val topicName: String = ""
+    val emojiEntities: List<NativeEmojiEntity> = emptyList(), val topicName: String = "", val clientId: String? = null
 )
 data class VolnaSession(val token: String, val user: VolnaUser, val refreshToken: String = "")
 internal class NativeApiException(val status: Int, message: String, val errorCode: String = "", val retryAt: Long = 0, val serverTime: Long = 0) : IllegalStateException(message)
@@ -532,7 +532,7 @@ class NativeApi(baseUrl: String, requestTimeoutSeconds:Long=0) {
             !row.isNull("edited_at") && row.optString("edited_at").isNotBlank() && row.optString("edited_at") != "null",
             row.optBoolean("pinned"), null,
             row.optString("forwarded_name").takeIf { it.isNotBlank() && it != "null" }, file?.optLong("size") ?: 0L, nullableText(row, "album_id"), row.optLong("chat_id"), row.optJSONObject("expression")?.optString("kind"), nullableText(row, "expression_id"),
-            row.optJSONArray("emoji_entities")?.let { values -> (0 until values.length()).map { NativeEmojiEntity.parse(values.getJSONObject(it)) } } ?: emptyList(), topicName = nullableText(row,"topic_name").orEmpty())
+            row.optJSONArray("emoji_entities")?.let { values -> (0 until values.length()).map { NativeEmojiEntity.parse(values.getJSONObject(it)) } } ?: emptyList(), topicName = nullableText(row,"topic_name").orEmpty(), clientId = nullableText(row, "client_id"))
     }
     private fun nullableText(row: JSONObject, key: String): String? = row.optString(key).takeIf { it.isNotBlank() && it != "null" }
     private fun apiError(body: String, code: Int): Exception = try {

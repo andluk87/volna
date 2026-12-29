@@ -24,3 +24,5 @@ android-native/.kotlin/
 /work/
 
 /build-native/
+
+/volna*.run

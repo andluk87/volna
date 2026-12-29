@@ -32,3 +32,33 @@ test('Windows menu is a left drawer and closes through its backdrop',async({page
  await page.mouse.click(page.viewportSize().width-10,200);await expect(page.locator('.main-menu')).not.toHaveAttribute('open','');
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
 });
+test('Windows shortcuts, contacts and chat filters all have a way back',async({page})=>{
+ const buttons=page.locator('.desktop-welcome-actions');
+ const contacts=page.getByRole('dialog',{name:'Контакты',exact:true});
+ if(page.viewportSize().width>760){
+  await buttons.getByRole('button',{name:/Поиск/}).click();
+  await expect(page.getByRole('textbox',{name:'Поиск пользователей и чатов'})).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.sidebar-search-back')).toHaveCount(0);
+  await buttons.getByRole('button',{name:'Контакты'}).click();
+  await expect(contacts).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(contacts).toHaveCount(0);
+ }
+ await page.getByRole('button',{name:'Новое сообщение',exact:true}).click();
+ await expect(contacts).toBeVisible();
+ await page.keyboard.press('Escape');
+ await expect(contacts).toHaveCount(0);
+ await page.getByRole('button',{name:/Архив.*1 чат/}).click();
+ await expect(page.locator('.chat-row')).toHaveCount(1);
+ await page.getByRole('button',{name:'Архив · Назад'}).click();
+ await expect(page.locator('.chat-row')).toHaveCount(23);
+ await page.getByLabel('Настройки и действия',{exact:true}).click();
+ const drawer=page.locator('.app-menu-content');
+ await drawer.getByText('Ещё',{exact:true}).click();
+ await drawer.getByRole('button',{name:'Непрочитанные'}).click();
+ await expect(page.locator('.chat-row')).toHaveCount(5);
+ await page.getByRole('button',{name:'Все чаты',exact:true}).click();
+ await expect(page.locator('.chat-row')).toHaveCount(23);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});
