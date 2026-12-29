@@ -1,5 +1,6 @@
 package dev.volna.messenger
 
+import android.animation.ValueAnimator
 import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -8,6 +9,8 @@ import androidx.activity.compose.setContent
 import androidx.compose.runtime.*
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.test.StandardTestDispatcher
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.*
@@ -26,7 +29,10 @@ import java.net.ServerSocket
 @Config(sdk=[35],qualifiers="w412dp-h915dp-mdpi",application=Application::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class NativeTelegramReferenceTest {
- @get:Rule val compose=createEmptyComposeRule()
+ // A network response must not resume UI effects on the IO thread that delivered it.
+ @OptIn(ExperimentalTestApi::class)
+ @get:Rule val compose=createEmptyComposeRule(effectContext=StandardTestDispatcher())
+ private lateinit var cache:NativeCache
  private lateinit var activity:ActivityController<ComponentActivity>
  private lateinit var server:ServerSocket
  private val user=VolnaUser(1,"andrey","Андрей",phone="+79000000001",online=true)
@@ -35,6 +41,9 @@ class NativeTelegramReferenceTest {
  private val post=JSONObject().put("id",1).put("user_id",1).put("text","Моя первая публикация в VLN").put("created",1793181600000L).put("archived",0)
  private val archive=JSONObject().put("id",2).put("user_id",1).put("text","Публикация в личном архиве").put("created",1793095200000L).put("archived",1)
  @Before fun start(){
+  activity=Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()
+ }
+ private fun showChats(){
   NativeCredentials.initialize(RuntimeEnvironment.getApplication())
   android.security.NetworkSecurityPolicy::class.java.getDeclaredMethod("setCleartextTrafficPermitted",Boolean::class.javaPrimitiveType).invoke(android.security.NetworkSecurityPolicy.getInstance(),true)
   server=ServerSocket(0,8,java.net.InetAddress.getByName("127.0.0.1"))
@@ -49,7 +58,8 @@ class NativeTelegramReferenceTest {
     else->"[]"
    };val bytes=response.toByteArray();socket.getOutputStream().apply{write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray());write(bytes);flush()}
   }}catch(_:java.net.SocketException){}}
-  activity=Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()
+  cache=NativeCache(activity.get())
+  val api=NativeApi("http://127.0.0.1:${server.localPort}")
   NativeContactBook(activity.get(),1).save(book)
   activity.get().getSharedPreferences("volna-folders-1",0).edit().putBoolean("cloud_migrated",true).commit()
   NativeFolders.save(activity.get(),1,listOf(NativeFolder("all","Все чаты",emptySet(),"all"),NativeFolder("work","Работа",setOf(2,3))))
@@ -57,10 +67,17 @@ class NativeTelegramReferenceTest {
   compose.runOnUiThread{activity.get().setContent{var query by remember{mutableStateOf("")};NativeEmojiProvider{VolnaTheme(NativeAppearance(theme="dark")){
    ChatListScreen(user=user,chats=chats,query=query,people=emptyList(),error="",token="test",onQuery={query=it},onSelect={},onChatPreference={_,_,_->},onStartChat={},
     update=null,updateBusy=false,updateStatus="",autoInstallIdle=false,onAutoInstallIdle={},autoUpdateDownload=false,onAutoUpdateDownload={},updateReady=false,onUpdateLater={},onCheckUpdate={},onUpdate={},onScanQr={},onOpenProfile={},onLogout={},onAppearance={},onCommunityEntry={},onSavedMessages={},
-    api=NativeApi("http://127.0.0.1:${server.localPort}"),cache=NativeCache(activity.get()),onCall={},onVideo={},onSearchMessage={},onSwitchAccount={},onRetry={},onAppearanceChange={})
+    api=api,cache=cache,onCall={},onVideo={},onSearchMessage={},onSwitchAccount={},onRetry={},onAppearanceChange={})
   }}}}
  }
- @After fun close(){compose.runOnUiThread{activity.pause().stop().destroy()};server.close()}
+ @After fun close(){
+  try {
+   if(::activity.isInitialized) compose.runOnUiThread{activity.pause().stop().destroy()}
+  } finally {
+   if(::server.isInitialized) server.close()
+   if(::cache.isInitialized) cache.close()
+  }
+ }
  private var frame=0
  private fun shot(name:String){compose.waitForIdle();compose.runOnUiThread{
   val base=activity.get().window.decorView;val bitmap=Bitmap.createBitmap(base.width,base.height,Bitmap.Config.ARGB_8888);val canvas=Canvas(bitmap);base.draw(canvas)
@@ -69,10 +86,38 @@ class NativeTelegramReferenceTest {
  }}
  private fun tab(name:String){compose.onAllNodesWithText(name,useUnmergedTree=true).onLast().performClick();compose.waitForIdle()}
  private fun waitText(text:String){compose.waitUntil(10000){compose.onAllNodesWithText(text,useUnmergedTree=true).fetchSemanticsNodes().isNotEmpty()}}
+
+ @Test fun animationCanBeCancelledAfterBackgroundResponse() {
+  val response = CompletableDeferred<Unit>()
+  var started = false
+  var cancelled = false
+  compose.runOnUiThread {
+   activity.get().setContent {
+    LaunchedEffect(Unit) {
+     val animation = ValueAnimator.ofFloat(0f, 1f)
+     animation.start()
+     started = true
+     response.await()
+     animation.cancel()
+     cancelled = true
+    }
+   }
+  }
+  // Wait for the effect to suspend before completing the request from another thread.
+  compose.mainClock.advanceTimeUntil { started }
+  kotlin.concurrent.thread { response.complete(Unit) }.join()
+  compose.mainClock.advanceTimeByFrame()
+  compose.waitForIdle()
+  assertTrue("The UI effect must be able to cancel the animation", cancelled)
+ }
+
  private fun scenario(){
+  showChats()
   compose.waitForIdle();if(compose.onAllNodesWithText("Готово").fetchSemanticsNodes().isNotEmpty()){compose.onNodeWithText("Готово").performClick();compose.waitForIdle()}
   shot("chats");compose.onNodeWithText("Контакт 4",useUnmergedTree=true).assertIsDisplayed()
-  compose.onNodeWithTag("chat-folder-list-all").performScrollToNode(hasText("Контакт 20"));compose.onNodeWithText("Контакт 20",useUnmergedTree=true).assertIsDisplayed()
+  compose.onNodeWithTag("chat-folder-list-all").performScrollToKey(20L)
+  compose.mainClock.advanceTimeByFrame()
+  compose.onNodeWithText("Контакт 20",useUnmergedTree=true).assertIsDisplayed()
   tab("Контакты");waitText("Сортировка по имени");shot("contacts")
   compose.onNodeWithText("Сортировка по имени").performClick();compose.onNodeWithText("По времени захода").performClick();compose.onNodeWithText("Сортировка по времени захода").assertIsDisplayed()
   tab("Звонки");waitText("Контакт 2");shot("calls")

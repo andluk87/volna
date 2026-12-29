@@ -14,25 +14,27 @@
 
 ## Обновление сервера с обеими сборками
 
+В пакете `build2` исправлен сбой теста навигации Android при возврате из фонового запроса. Если сборка остановилась на `NativeTelegramReferenceTest` с ошибкой `ValueAnimator.java:1179`, запустите команду ниже. Очищать кеши и менять ключ подписи не требуется. Номера версий клиентов остались прежними.
+
 Запустите команду в каталоге действующего проекта с `.env`, Docker Compose и Python 3. Сборка использует адрес `VITE_API_URL` и прежний ключ Android в `artifacts/android-home/debug.keystore`. При замене исходников предыдущие файлы сохраняются в `backups/`. Сервер ненадолго останавливается для резервного копирования.
 
 ```sh
-(cd /root/volna-messenger && f=$(mktemp) && trap 'rm -f -- "$f"' EXIT && curl -fsSL --retry 3 https://github.com/andluk87/volna/releases/download/v0.12.113/volna-windows-0.12.113.run -o "$f" && sh "$f" --all)
+(cd /root/volna-messenger && f=$(mktemp) && trap 'rm -f -- "$f"' EXIT && curl -fsSL --retry 3 https://github.com/andluk87/volna/releases/download/v0.12.113/volna-0.12.113-build2.run -o "$f" && sh "$f" --all)
 ```
 
-Сценарий собирает APK и EXE, один раз обновляет сервер и Web, а затем проверяет контрольные суммы файлов по HTTP. Путь к APK — `/download/volna-android.apk`. Чтобы проверить скачанные файлы перед запуском, используйте `SHA256SUMS.txt` из [релиза](https://github.com/andluk87/volna/releases/tag/v0.12.113).
+Сценарий собирает APK и EXE, один раз обновляет сервер и Web, а затем проверяет контрольные суммы файлов по HTTP. Путь к APK — `/download/volna-android.apk`. Сверьте SHA-256 пакета с файлом `volna-0.12.113-build2.run.sha256` из [релиза](https://github.com/andluk87/volna/releases/tag/v0.12.113). Контрольная сумма установщика Windows указана в `SHA256SUMS.txt`.
 
 ## Обновление сервера только со сборкой Windows
 
-Загрузите `volna-windows-0.12.113.run` в `/root/`. Запускайте в существующем каталоге проекта с `.env`, Docker Compose и Python 3. Пакет заменяет исходники, включая локальные изменения, и сохраняет их предыдущие версии в `backups/`. Резервное копирование данных ненадолго останавливает сервер.
+Загрузите `volna-0.12.113-build2.run` в `/root/`. Запускайте в существующем каталоге проекта с `.env`, Docker Compose и Python 3. Пакет заменяет исходники, включая локальные изменения, и сохраняет их предыдущие версии в `backups/`. Резервное копирование данных ненадолго останавливает сервер.
 
 ```sh
-cd /root/volna-messenger && sh /root/volna-windows-0.12.113.run
+cd /root/volna-messenger && sh /root/volna-0.12.113-build2.run
 ```
 
 Команда проверяет пакет, сохраняет резервные копии, собирает Windows с доменом из `.env`, обновляет сервер и Web, затем проверяет скачивание EXE и файлов обновления. По умолчанию используется сеть сборки `host`. Android и кеш Gradle для этой команды не требуются. Установленный ранее APK остаётся доступен.
 
-Для проверки архива без установки выполните `sh /root/volna-windows-0.12.113.run --check`. Если нужны обе сборки, укажите `--all` при запуске в каталоге проекта. Для обновления уже выпущенного APK потребуется прежний ключ в `artifacts/android-home/debug.keystore`.
+Для проверки архива без установки выполните `sh /root/volna-0.12.113-build2.run --check`. Если нужны обе сборки, укажите `--all` при запуске в каталоге проекта. Для обновления уже выпущенного APK потребуется прежний ключ в `artifacts/android-home/debug.keystore`.
 
 После публикации установщик доступен по пути `/download/volna-windows.exe`, а сведения об обновлении — по `/download/windows/latest.yml`. Вручную устанавливать EXE на Linux-сервер не нужно.
 

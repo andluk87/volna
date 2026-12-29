@@ -48,6 +48,8 @@ android {
 }
 
 tasks.withType<Test>().configureEach {
+    // Surface the original test exception even when the Docker build exits before publication.
+    testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
     // Keep Robolectric's Android runtime across disposable Docker builds.
     systemProperty("maven.repo.local", File(gradle.gradleUserHomeDir, "caches/robolectric-runtime").absolutePath)
 }
