@@ -1,0 +1,212 @@
+/* Compact Windows conversation. Keep wallpaper and accent choices scoped to
+   the conversation so the user's theme still applies in the other panels. */
+:root[data-desktop=true] .conversation {
+ --thread-size:max(12px,calc(var(--message-size) - 2px));
+ --thread-icon:color-mix(in srgb,var(--muted) 78%,var(--panel));
+ --thread-control:color-mix(in srgb,var(--accent) 84%,#214f80);
+ --thread-date:#415549b8;
+ --thread-detail:var(--muted);
+}
+:root[data-desktop=true][data-theme=dark] .conversation {
+ --out:color-mix(in srgb,var(--accent) 21%,#1d3856);
+ --thread-date:#1e2d3de8;
+ --thread-detail:#a4bed4;
+}
+:root[data-desktop=true][data-theme=dark][data-background=pattern][data-default-wallpaper=true] .app:before {background:var(--bg)}
+:root[data-desktop=true][data-theme=dark][data-background=pattern][data-default-wallpaper=true] .app:after {opacity:0}
+:root[data-desktop=true] .app .conversation-head {gap:0;padding-inline:16px 5px}
+[data-desktop=true] .conversation-head .chat-header-person>span {gap:1px}
+[data-desktop=true] .conversation-head .chat-header-person strong {max-width:none}
+[data-desktop=true] .conversation-head .chat-header-person small {margin-top:0;font-size:13px}
+[data-desktop=true] .conversation-head .chat-header-person[data-saved=true] small {display:none}
+[data-desktop=true] .conversation-head :is(.icon-button,summary) {
+ width:38px;min-width:38px;flex-basis:38px;color:var(--thread-icon);border-radius:50%
+}
+[data-desktop=true] .conversation-head :is(.icon-button,summary)>svg {width:20px;height:20px}
+[data-desktop=true] .conversation-head .chat-header-menu>summary>svg {width:23px;height:23px}
+[data-desktop=true] .conversation .pin-banner {
+ width:100%;max-width:none;margin:0;padding:0 6px 0 0;border-radius:0;
+ background:color-mix(in srgb,var(--panel) 64%,var(--input));box-shadow:0 1px #0001
+}
+[data-desktop=true] .pin-banner .pin-banner-jump {padding-inline:10px 6px;gap:7px;border-radius:0}
+[data-desktop=true] .pin-banner .pin-banner-jump>svg {display:none}
+[data-desktop=true] .pin-banner .pin-banner-marker {width:2px;min-width:2px;height:34px}
+[data-desktop=true] .pin-banner .pin-banner-copy {font-size:14px;line-height:17px}
+[data-desktop=true] .pin-banner .pin-banner-copy strong {font-weight:600;color:var(--desktop-blue)}
+[data-desktop=true] .pin-banner .icon-button {width:32px;min-width:32px;height:34px;padding:6px;color:var(--thread-icon)}
+[data-desktop=true] .pin-banner .icon-button:hover {color:var(--desktop-blue)}
+
+/* Normal day separators participate in history anchoring. The floating day
+   badge sits outside the scrollport so it never moves the current message. */
+[data-desktop=true] .conversation .messages {
+ padding:8px 0;
+ scrollbar-color:transparent transparent;
+}
+[data-desktop=true] .conversation .messages:hover {scrollbar-color:#879bad5c transparent}
+[data-desktop=true] .conversation .messages-content {padding-inline:16px 9px}
+[data-desktop=true] .conversation .messages .date-divider,
+[data-desktop=true] .conversation .windows-scroll-date {
+ padding:4px 12px;border-radius:15px;line-height:17px;font-size:13px;font-weight:600;
+ background:var(--thread-date);color:white;box-shadow:none;backdrop-filter:none
+}
+[data-desktop=true] .conversation .windows-scroll-date {
+ position:absolute;z-index:5;left:50%;transform:translateX(-50%);
+ opacity:0;pointer-events:none;white-space:nowrap;user-select:none
+}
+[data-desktop=true] .conversation .windows-scroll-date[data-shown] {opacity:1;pointer-events:auto}
+[data-desktop=true] .conversation .jump-bottom {right:17px;background:var(--panel)}
+[data-desktop=true] .conversation .jump-bottom svg {width:24px;height:24px}
+[data-desktop=true] .conversation .messages .message-row:has(>.message:not(.joined-message)) {margin-top:6px}
+[data-desktop=true] .conversation .messages :is(.media-album,.message-group:has(.date-divider))>.message-row {margin-top:0}
+[data-desktop=true][data-density=minimal] .conversation .messages .message-row:has(>.message) {margin-top:0}
+[data-desktop=true] .conversation .messages .message-row>.message:not(.media-photo,.expression-bubble,.emoji-only-message) {
+ border-radius:var(--bubble-radius);
+ padding:calc(var(--message-pad) + 2px) 11px calc(var(--message-pad) + 2px)
+}
+[data-desktop=true] .conversation .messages .message-row>.message.incoming.joined-message {border-top-left-radius:min(6px,var(--bubble-radius))}
+[data-desktop=true] .conversation .messages .message-row>.message.outgoing.joined-message {border-top-right-radius:min(6px,var(--bubble-radius))}
+[data-desktop=true] .conversation .messages .message-row>.message.incoming.group-continues {border-bottom-left-radius:min(6px,var(--bubble-radius))}
+[data-desktop=true] .conversation .messages .message-row>.message.outgoing.group-continues {border-bottom-right-radius:min(6px,var(--bubble-radius))}
+[data-desktop=true] .conversation .messages .message-row>.message.incoming.group-end:not(.emoji-only-message,.media-photo) {border-bottom-left-radius:0}
+[data-desktop=true] .conversation .messages .message-row>.message.outgoing.group-end:not(.emoji-only-message,.media-photo) {border-bottom-right-radius:0}
+[data-desktop=true] .conversation .messages .message-text:not(.single-emoji-text) {font-size:var(--thread-size)}
+[data-desktop=true] .messages .message:not(.expression-bubble,.emoji-only-message) .message-meta {
+ font-size:12px;line-height:16px;gap:5px;font-variant-numeric:tabular-nums
+}
+[data-desktop=true][data-theme=dark] .messages .outgoing:not(.message-selected,.expression-bubble,.emoji-only-message) .message-meta {color:var(--thread-detail)}
+[data-desktop=true][data-theme=dark] .messages .outgoing:not(.message-selected) .message-meta .read {color:var(--desktop-blue)}
+[data-desktop=true] .conversation .messages .message.media-photo {max-width:min(430px,90%)}
+[data-desktop=true] .conversation .messages .with-message-avatars .message.incoming.media-photo {max-width:min(430px,100% - 40px)}
+[data-desktop=true] .conversation .messages .with-message-avatars .album-frame .media-album .message.incoming.media-photo {max-width:none}
+[data-desktop=true] .conversation .messages .message.media-photo>.attachment {margin:0}
+[data-desktop=true] .messages .message.photo-only .windows-history-photo {border-radius:var(--bubble-radius)}
+[data-desktop=true] .messages .album-frame {width:min(430px,90%)}
+[data-desktop=true] .messages .album-frame .media-album .message.media-photo {max-width:none;margin:0}
+[data-desktop=true] .messages .album-frame .media-album {gap:3px}
+[data-desktop=true] .messages .album-media {border-radius:var(--bubble-radius)}
+
+/* Downloaded bytes are only requested by clicking the document. Use one
+   target for the entire transfer and keep its place when the icon changes. */
+[data-desktop=true] .conversation .messages .message-row>.message:has(.windows-document) {
+ width:268px;max-width:94%;padding:8px 11px 8px 12px
+}
+[data-desktop=true] .messages .message:has(.windows-document) .document-attachment {margin:0}
+[data-desktop=true] .messages .windows-document {
+ display:flex;align-items:center;width:100%;padding:0;gap:11px;min-height:44px;
+ margin:0;text-align:left;background:none;color:inherit
+}
+[data-desktop=true] .messages .windows-document .file-circle,
+[data-desktop=true] .messages .upload-control {
+ position:relative;display:grid;place-items:center;flex:0 0 44px;
+ width:44px;height:44px;border-radius:50%;color:white;background:var(--thread-control)
+}
+[data-desktop=true] .messages .windows-document .file-circle svg {width:24px;height:24px}
+[data-desktop=true] .messages .windows-document .file-sheet {fill:currentColor;stroke:none}
+[data-desktop=true] .messages .windows-document .file-progress,
+[data-desktop=true] .messages .upload-control>svg:first-child {
+ position:absolute;inset:0;width:44px;height:44px;transform:rotate(-90deg);
+ stroke:currentColor;stroke-width:2.5;stroke-linecap:round;fill:none
+}
+[data-desktop=true] .messages .windows-document .file-copy,
+[data-desktop=true] .messages .upload-file-copy {min-width:0;gap:4px}
+[data-desktop=true] .messages .windows-document .file-copy strong,
+[data-desktop=true] .messages .upload-file-copy strong {
+ display:block;text-overflow:ellipsis;overflow:hidden;white-space:nowrap;
+ font-size:14px;line-height:18px;font-weight:600
+}
+[data-desktop=true] .messages .windows-document .file-copy small,
+[data-desktop=true] .messages .upload-file-copy span {
+ margin:0;font-size:12px;line-height:16px;font-variant-numeric:tabular-nums;
+ color:var(--thread-detail);text-overflow:ellipsis;overflow:hidden;white-space:nowrap
+}
+[data-desktop=true] .messages .file-error {font-size:13px;margin:6px 0}
+[data-desktop=true] .messages .windows-document:hover .file-circle,
+[data-desktop=true] .messages .upload-control:hover {filter:brightness(1.1)}
+[data-desktop=true] .messages .upload-card:not(:has(.local-attachment)) {width:min(268px,94%);padding:8px 11px 8px 12px}
+[data-desktop=true] .messages .upload-card:not(:has(.local-attachment)) .upload-control {order:0}
+[data-desktop=true] .messages .upload-card .upload-file-copy {overflow:hidden}
+[data-desktop=true] .messages .upload-card:not(:has(.upload-caption,.local-attachment,.message-meta button))>.message-meta {position:absolute;bottom:5px;right:9px}
+[data-desktop=true] .messages .upload-card:not(:has(.upload-caption,.local-attachment,.message-meta button)) .upload-file-copy span {padding-right:17px}
+
+/* Reserve room for time and delivery only when there is no separate caption,
+   transcript, error, reaction or edited label. Narrow cards can use two lines. */
+[data-desktop=true] .conversation .messages .message-row>.message:has(.windows-voice,.voice-placeholder) {
+ width:415px;max-width:94%;padding:8px 10px 8px 12px
+}
+[data-desktop=true] .messages .message .audio-attachment:has(.windows-voice,.voice-placeholder) {margin:0}
+[data-desktop=true] .messages .message .voice-placeholder {height:44px;min-height:44px;max-width:100%;padding-block:0}
+[data-desktop=true] .messages .voice-player.windows-voice[data-transcribable=true] {
+ grid-template-columns:44px minmax(0,1fr) 32px 28px;
+ padding:0;gap:8px
+}
+[data-desktop=true] .messages .voice-player.windows-voice>.voice-play {
+ width:44px;height:44px;background:var(--thread-control);color:white
+}
+[data-desktop=true] .messages .voice-player.windows-voice .wave-seek {height:26px}
+[data-desktop=true] .messages .voice-player.windows-voice .voice-wave {height:19px}
+[data-desktop=true] .messages .voice-player.windows-voice .voice-wave i {border-radius:3px;transform:scaleX(.52)}
+[data-desktop=true] .messages .voice-player.windows-voice .voice-body .voice-duration {display:block;line-height:18px;color:var(--thread-detail)}
+[data-desktop=true] .messages .voice-player.windows-voice[data-voice=true]>:is(.voice-speed,.transcribe-button) {
+ height:23px;margin-top:1px;border-radius:5px
+}
+[data-desktop=true] .messages .message:has(.windows-voice,.voice-placeholder,.windows-document) {container-type:inline-size}
+[data-desktop=true] .conversation .messages .with-message-avatars .message-row>.message.incoming:has(.windows-voice,.voice-placeholder,.windows-document) {max-width:calc(100% - 64px)}
+@container (min-width:235px) {
+ [data-desktop=true] .messages .message:has(.windows-voice,.voice-placeholder,.windows-document):not(:has(.transcript-panel,.transcript-error,.file-error,[role=alert]))>.message-meta:not(:has(span:not([aria-label],.delivery-checks),>svg)) {
+  position:absolute;right:10px;bottom:5px
+ }
+ [data-desktop=true] .messages .message:has(>.message-meta) .windows-document .file-copy small {padding-right:85px}
+ [data-desktop=true] .messages .message:has(>.message-meta) .windows-voice .voice-duration {margin-right:15px}
+}
+[data-desktop=true] .conversation .composer {padding-inline:2px;box-shadow:none}
+[data-desktop=true] .conversation .composer .emoji-editor {font-size:var(--thread-size);padding-inline:5px 8px}
+[data-desktop=true] .conversation .composer .emoji-editor:empty:before {color:var(--thread-icon)}
+[data-desktop=true] .conversation .composer :is(.composer-emoji,.mic-button:not(.recording-active),.attach-menu>summary):not(:hover) {color:var(--thread-icon)}
+[data-desktop=true] .conversation .composer>.send-button {color:var(--thread-control)}
+[data-desktop=true] .conversation .composer .composer-emoji>svg {width:25px;height:25px}
+[data-desktop=true] .conversation .composer>.emoji-panel:not(.emoji-docked) {right:12px;border:0;border-radius:9px}
+/* Keep the action menu reachable by keyboard. A single click on the small
+   bubble beside a message toggles the first reaction allowed by this chat. */
+[data-desktop=true] .windows-quick-reaction {display:none}
+[data-desktop=true] .messages-content {container:thread / inline-size}
+@media (hover:hover) and (pointer:fine) {
+ @container thread (min-width:540px) {
+  [data-desktop=true] .conversation:not(.selecting-messages) .message:not(.media-photo):hover>.message-actions:not([open])+.windows-quick-reaction {
+   display:grid;place-items:center;position:absolute;bottom:0;left:100%;z-index:3;
+   width:30px;height:30px;padding:3px;background:var(--panel);background-clip:content-box;
+   border-radius:50%;font-size:14px;line-height:24px
+  }
+  [data-desktop=true] .conversation:not(.selecting-messages) .message.outgoing:not(.media-photo):hover>.message-actions:not([open])+.windows-quick-reaction {
+   left:auto;right:100%
+  }
+  [data-desktop=true] .message:not(.media-photo):has(>.windows-quick-reaction)>.message-actions {right:-54px}
+  [data-desktop=true] .message.outgoing:not(.media-photo):has(>.windows-quick-reaction)>.message-actions {right:auto;left:-54px}
+  [data-desktop=true] .message:not(.media-photo):has(>.windows-quick-reaction)>.message-actions:not(:hover,:focus-within,[open])>summary {opacity:0}
+  [data-desktop=true] .messages .message>.windows-quick-reaction:is(:hover,[aria-pressed=true]) {box-shadow:inset 0 0 0 2px var(--desktop-blue)}
+ }
+}
+[data-desktop=true] .message-popup[data-windows-menu]>.message-menu {
+ align-self:center;width:min(248px,100%);padding:5px 0;border-radius:7px
+}
+[data-desktop=true] .message-popup[data-windows-menu]>.message-menu>button {
+ padding:6px 15px;gap:14px;min-height:34px;line-height:20px;border-radius:0;font-size:14px
+}
+[data-desktop=true] .message-popup[data-windows-menu]>.message-menu>button:not(.danger) svg {color:inherit;opacity:.86}
+[data-desktop=true] .message-popup[data-windows-menu]>.message-menu>button[aria-disabled=true] {opacity:.55}
+[data-desktop=true] .message-popup[data-windows-menu]>.message-quick-reactions button {font-size:21px}
+@media (prefers-reduced-motion:no-preference) {
+ [data-desktop=true][data-animations=true] .windows-scroll-date {transition:opacity .14s ease-out}
+ [data-desktop=true][data-animations=true] .windows-document .file-progress circle {transition:stroke-dasharray .08s linear}
+ [data-desktop=true][data-animations=true] .windows-document .file-circle {transition:filter .12s}
+ [data-desktop=true][data-animations=true] .conversation .messages {transition:scrollbar-color .18s}
+}
+@media (max-width:520px) {
+ :root[data-desktop=true] .app .conversation-head {padding-inline:5px}
+ [data-desktop=true] .conversation .messages-content {padding-inline:11px 6px}
+ [data-desktop=true] .conversation .messages .message-row>.message:not(.media-photo,.expression-bubble,.emoji-only-message) {max-width:calc(100% - 32px)}
+ [data-desktop=true] .conversation .messages .with-message-avatars .message-row>.message.incoming {max-width:calc(100% - 64px)}
+ [data-desktop=true] .conversation .messages .with-message-avatars .media-album .message-row>.message.incoming {max-width:none}
+ [data-desktop=true] .messages .voice-player.windows-voice[data-transcribable=true] {grid-template-columns:36px minmax(0,1fr) 31px 25px;gap:5px}
+ [data-desktop=true] .messages .voice-player.windows-voice>.voice-play {width:36px;height:36px}
+ [data-desktop=true] .conversation .composer>.emoji-panel:not(.emoji-docked) {right:0}
+}

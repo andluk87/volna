@@ -29,6 +29,12 @@ try{
   api.db.prepare('INSERT INTO messages(chat_id,sender_id,text,created_at,client_id) VALUES(?,?,?,?,?)').run(
     chat.id,index%3===0?alice.user.id:id,text,new Date(Date.now()-index*1800000).toISOString(),crypto.randomUUID());
  }
+ // Rows include real media metadata, but the list must not request the files.
+ for(const [index,name,mime] of [[5,'Документы.zip','application/octet-stream'],[6,'Голосовое-123.ogg','audio/ogg'],[7,'Кадр.jpg','image/jpeg']]){
+  const file=String(index).repeat(48);
+  api.db.prepare('INSERT INTO attachments(id,owner_id,name,mime,size,created_at) VALUES(?,?,?,?,?,?)').run(file,alice.user.id,name,mime,100,Date.now());
+  api.db.prepare("UPDATE messages SET text='',attachment_id=? WHERE chat_id=?").run(file,chats[index].id);
+ }
  const folders=await request('/folders');
  await request('/folders',{version:folders.version,folders:[{id:'work',name:'Работа',chats:[chats[3].id],color:'#4db344'},{id:'study',name:'Учёба',chats:[chats[4].id]},{id:'channels',name:'Каналы',types:['channel']}]});
  vite=await createServer({root,configFile:false,cacheDir:'../'+dir+'/vite',server:{host:'127.0.0.1',port,strictPort:true,proxy:{'/api':target},hmr:false},
@@ -46,12 +52,58 @@ try{
    callState:async()=>{},notificationStatus:async()=>({systemEnabled:true}),loadSession:async()=>null};
  },alice);
  page=await context.newPage();page.setDefaultTimeout(15000);page.on('pageerror',error=>errors.push(error.message));
+ const mediaRequests=[];
+ page.on('request',req=>{if(/\/api\/files\/[567]{48}/.test(req.url()))mediaRequests.push(req.url());});
  await page.goto(url+'/app',{waitUntil:'domcontentloaded',timeout:45000});
  const sidebar=page.locator('.app>.sidebar'),rail=sidebar.locator('.desktop-folder-rail'),input=sidebar.getByLabel('Поиск пользователей и чатов');
  const rows=sidebar.locator('.chat-row'),current=sidebar.locator('.chat-row.active'),write=sidebar.getByRole('button',{name:'Новое сообщение',exact:true});
  const tab=(area,name)=>area.getByRole('tab',{name,exact:true});
  const shot=async label=>sidebar.screenshot({path:dir+'/'+label+'.png'});
- await rail.waitFor();await rows.first().click();
+ await rail.waitFor();
+ const menu=page.getByLabel('Настройки и действия',{exact:true});
+ const drawer=sidebar.locator('.main-menu .app-menu-content');
+ const accountList=drawer.getByRole('button',{name:'Аккаунты',exact:true});
+ const theme=drawer.getByRole('switch',{name:'Ночной режим'});
+ const snapshot=label=>page.screenshot({path:dir+'/'+label+'.png',animations:'disabled'});
+ await page.setViewportSize({width:1102,height:626});
+ await page.getByRole('heading',{name:'Выберите, кому хотели бы написать'}).waitFor();
+ await page.waitForFunction(()=>document.querySelector('.column-resize')?.getAttribute('aria-valuenow')==='416');
+ assert.equal(Math.round((await rail.boundingBox()).width),72);
+ assert.equal(Math.round((await rows.first().boundingBox()).height),62);
+ await menu.click();await theme.click();await page.mouse.move(640,170);
+ await page.waitForFunction(()=>document.documentElement.dataset.theme==='dark');
+ await snapshot('welcome');
+ for(const [kind,label] of [['file','Документы.zip'],['voice','Голосовое сообщение'],['photo','Фото']]){
+  const media=sidebar.locator('.dialog-media[data-kind='+kind+']');
+  assert.equal((await media.textContent()).trim(),label);
+  assert.equal(await media.locator('svg').count(),1);
+ }
+ assert.deepEqual(mediaRequests,[]);
+ await menu.click();await accountList.waitFor();await snapshot('drawer');
+ assert.equal(Math.round((await drawer.boundingBox()).width),274);
+ assert.equal(await accountList.getAttribute('aria-expanded'),'false');
+ await accountList.click();await drawer.getByRole('button',{name:'Добавить аккаунт'}).waitFor();
+ await page.keyboard.press('Escape');await drawer.waitFor({state:'hidden'});
+ await menu.click();assert.equal(await accountList.getAttribute('aria-expanded'),'false');
+ await theme.click();await page.waitForFunction(()=>document.documentElement.dataset.theme==='light');
+ const foldersButton=rail.getByRole('button',{name:'Редактировать папки',exact:true});
+ const placement=async(name,orientation)=>{
+  await foldersButton.click();
+  const dialog=page.getByRole('dialog',{name:'Настройки',exact:true});
+  await dialog.getByText(name,{exact:true}).click();
+  await page.waitForFunction(value=>document.querySelector('.desktop-folder-rail')?.getAttribute('aria-orientation')===value,orientation);
+  await page.keyboard.press('Escape');
+  await dialog.getByText('Папки чатов',{exact:true}).first().waitFor();
+  await page.keyboard.press('Escape');await dialog.waitFor({state:'hidden'});
+ };
+ await placement('Над чатами','horizontal');
+ await page.reload({waitUntil:'domcontentloaded',timeout:45000});await rail.waitFor();
+ assert.equal(await rail.getAttribute('aria-orientation'),'horizontal');
+ assert.equal(await rail.evaluate(node=>getComputedStyle(node).flexDirection),'row');
+ await snapshot('top-folders');
+ await placement('Слева от чатов','vertical');
+ await page.setViewportSize({width:1220,height:806});
+ await rows.first().click();
  await current.waitFor();await page.mouse.move(900,200);
  await page.waitForFunction(()=>getComputedStyle(document.querySelector('.chat-row.active')).backgroundColor==='rgb(65, 159, 217)');
  assert.equal(await current.locator('strong').evaluate(node=>getComputedStyle(node).color),'rgb(255, 255, 255)');

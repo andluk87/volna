@@ -43,7 +43,7 @@ export async function fileBlob(id,token,signal,messageId=null){
 }
 // A legacy server may ignore preview=1 and return the original. Never put
 // a thumbnail in the save/share path, nor request an old server's file twice.
-export async function fileTransfer(id,token,signal,messageId=null,preview=false){
+export async function fileTransfer(id,token,signal,messageId=null,preview=false,onProgress){
  const local=localVoiceBlobs.get(token+'/'+id);
  if(local)return {blob:local,preview:false};
  if(token===DEMO_TOKEN)return {blob:await demoBlob(id,signal),preview:false};
@@ -52,6 +52,22 @@ export async function fileTransfer(id,token,signal,messageId=null,preview=false)
  if(!res.ok){
   const value=await res.json().catch(()=>({}));
   throw Object.assign(new Error(value.error||'Файл недоступен'),{status:res.status});
+ }
+ // Keep streaming to Chromium's blob store. Progress must not require holding
+ // a second copy of every chunk in the renderer for large downloads.
+ if(onProgress&&res.body&&typeof TransformStream==='function'){
+  let bytes=0,last=-Infinity;
+  const stream=res.body.pipeThrough(new TransformStream({
+   transform(chunk,controller){
+    bytes+=chunk.byteLength;
+    const now=performance.now();
+    if(now-last>=60){last=now;onProgress(bytes);}
+    controller.enqueue(chunk);
+   },
+   flush(){onProgress(bytes);}
+  }));
+  const blob=await new Response(stream,{headers:{'Content-Type':res.headers.get('Content-Type')||'application/octet-stream'}}).blob();
+  return {blob,preview:res.headers.get('X-Volna-Preview')==='1'};
  }
  return {blob:await res.blob(),preview:res.headers.get('X-Volna-Preview')==='1'};
 }

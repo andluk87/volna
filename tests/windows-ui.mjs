@@ -17,7 +17,9 @@ await writeFile(js,source);await writeFile(html,'<div id="root"></div><script ty
 const vite=await createServer({root,server:{host:'127.0.0.1',port:5183,strictPort:true,proxy:{'/api':target}},logLevel:'error'});await vite.listen();
 const browser=await chromium.launch({executablePath:'/usr/bin/chromium',headless:true,args:['--no-sandbox','--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']}),errors=[];
 try{
- const context=await browser.newContext({viewport:{width:1436,height:800}});await context.addInitScript(s=>{localStorage.setItem("volna.notification.onboarding.done","true");window.__session=s;window.volnaDesktop={platform:'win32',onShortcut:()=>()=>{},onOpenChat:()=>()=>{},onShowCall:()=>()=>{},onUpdate:()=>()=>{},updateState:async()=>null,unreadCount:async()=>{},notifyMessage:async()=>{},callState:async()=>{},notificationStatus:async()=>({systemEnabled:true}),soundSettings:async()=>{},loadSession:async()=>null};},alice);
+ const context=await browser.newContext({viewport:{width:1436,height:800}});await context.addInitScript(s=>{localStorage.setItem("volna.notification.onboarding.done","true");window.__session=s;
+ const prefs={systemScale:true,scale:1,tray:true,taskbar:true,autoUpdate:true};
+ window.volnaDesktop={preferences:async()=>({...prefs}),setPreferences:async patch=>({...Object.assign(prefs,patch)}),platform:'win32',onShortcut:()=>()=>{},onOpenChat:()=>()=>{},onShowCall:()=>()=>{},onUpdate:()=>()=>{},updateState:async()=>null,unreadCount:async()=>{},notifyMessage:async()=>{},callState:async()=>{},notificationStatus:async()=>({systemEnabled:true}),soundSettings:async()=>{},loadSession:async()=>null};},alice);
  const page=await context.newPage();page.setDefaultTimeout(15000);page.on('pageerror',e=>errors.push(e.message));await page.goto('http://localhost:5183/qa-windows.html');await page.locator('.chat-row').filter({hasText:'desktopbob'}).click();await page.locator('#message-'+messages[0].id).waitFor();await page.locator('.call-history-bubble').waitFor();
  const rich=page.locator('#message-'+formatted.id);await rich.locator('strong').filter({hasText:'Жирный'}).waitFor();assert.equal(await rich.locator('em').innerText(),'Курсив');assert.equal(await rich.locator('u').innerText(),'Низ');assert.equal(await rich.locator('s').innerText(),'Нет');assert.equal(await rich.locator('a').getAttribute('href'),'https://example.org');assert.ok(await rich.locator('.syntax-keyword').count());assert.ok(await rich.locator('blockquote').count());const spoiler=rich.getByLabel('Показать спойлер');assert.equal(await spoiler.locator('span').evaluate(el=>getComputedStyle(el).visibility),'hidden');await spoiler.click();assert.equal(await rich.getByLabel('Скрыть спойлер').getAttribute('aria-expanded'),'true');
  const editor=page.getByLabel('Сообщение',{exact:true});for(const [key,expected] of [['b','**пример**'],['i','__пример__'],['u','<u>пример</u>']]){await editor.fill('пример');await editor.press('Control+a');await editor.press('Control+'+key);assert.equal(await editor.innerText(),expected);await editor.press('Control+z');assert.equal(await editor.innerText(),'пример');await editor.press('Control+y');assert.equal(await editor.innerText(),expected);}
@@ -26,6 +28,41 @@ try{
  await page.getByLabel('Настройки и действия',{exact:true}).click();
  await page.getByRole('button',{name:'Настройки',exact:true}).click();
  const button=name=>page.getByRole('button',{name,exact:true});
+ const settingsDialog=page.getByRole('dialog',{name:'Настройки',exact:true});
+ const settingsWidth=await settingsDialog.evaluate(node=>node.offsetWidth);
+ assert.ok(settingsWidth>=380&&settingsWidth<=400);
+ const shot=async name=>{
+  if(process.env.VOLNA_MEDIA_SHOTS)await page.screenshot({path:process.env.VOLNA_MEDIA_SHOTS+'/'+name+'.png',animations:'disabled'});
+ };
+ await settingsDialog.getByRole('checkbox',{name:'Масштаб по умолчанию'}).waitFor();
+ await shot('settings');
+ await button('Поиск по настройкам').click();
+ await settingsDialog.getByRole('textbox',{name:'Поиск по настройкам'}).fill('иконка');
+ await button('Продвинутые настройки').click();
+ await settingsDialog.getByRole('checkbox',{name:'Использовать монохромную иконку'}).check();
+ assert.equal(await page.evaluate(async()=>(await window.volnaDesktop.preferences()).monochrome),true);
+ await shot('advanced');
+ await page.keyboard.press('Escape');
+ await settingsDialog.getByRole('textbox',{name:'Поиск по настройкам'}).waitFor();
+ await page.keyboard.press('Escape');
+ await button('Уведомления и звуки').click();
+ await settingsDialog.getByRole('switch',{name:'Всех аккаунтов'}).waitFor();
+ await shot('notifications');
+ await button('Назад к настройкам').click();
+ await button('Настройки чатов').click();
+ await button('Цветная').click();
+ await page.waitForFunction(()=>document.documentElement.dataset.themeVariant==='tinted');
+ await shot('themes');
+ await button('Дневная').click();
+ await page.waitForFunction(()=>document.documentElement.dataset.theme==='light');
+ await button('Назад к настройкам').click();
+ await button('Конфиденциальность').click();
+ const changed=page.waitForResponse(response=>response.url().endsWith('/contacts/settings')&&response.request().method()==='POST');
+ await settingsDialog.getByLabel('Кто видит меня в сети').selectOption('contacts');
+ assert.ok((await changed).ok());
+ await page.waitForFunction(()=>document.querySelector('.wp-select select[aria-label="Кто видит меня в сети"]')?.value==='contacts');
+ assert.equal((await req('/contacts/book')).presence,'contacts');
+ await button('Назад к настройкам').click();
  await button('Папки чатов').click();
  await button('Создать папку').click();
  await page.getByLabel('Название',{exact:true}).fill('Группы');
@@ -39,6 +76,7 @@ try{
  await page.getByLabel('Эмодзи',{exact:true}).click();await page.locator('.emoji-docked').waitFor();const emoji=await page.locator('.emoji-panel').boundingBox(),conversation=await page.locator('.conversation').boundingBox();assert.ok(emoji.x>=conversation.x+conversation.width-2,'docked emoji does not overlap chat');
  await page.getByLabel('Сообщение',{exact:true}).fill('Новое сообщение');assert.equal(await page.locator('.emoji-docked').count(),1,'docked picker stays while typing');
  await page.setViewportSize({width:1140,height:800});await page.waitForFunction(()=>!document.querySelector('.emoji-docked'));assert.ok((await page.locator('.emoji-panel').boundingBox()).y>100,'narrow desktop has floating emoji');await page.getByLabel('Закрыть эмодзи').click();
+ assert.equal(await page.locator('.pin-banner').count(),1);
  await page.getByLabel('Все закреплённые сообщения').click();await page.getByLabel('Вернуться к переписке').waitFor();assert.equal(await page.locator('.messages [data-message-id]').count(),2);assert.equal(await page.getByLabel('Сообщение',{exact:true}).count(),0);await page.getByLabel('Вернуться к переписке').click();
  await page.getByLabel('Настройки и действия',{exact:true}).click();await page.locator('.main-menu .app-menu-content>button').filter({hasText:'Контакты'}).click();await page.getByRole('dialog',{name:'Контакты',exact:true}).waitFor();assert.ok((await page.locator('.desktop-contacts-dialog').boundingBox()).x>200);await page.getByRole('button',{name:'Назад',exact:true}).click();
  await page.getByLabel('Настройки и действия',{exact:true}).click();await page.locator('.main-menu .app-menu-content>button').filter({hasText:'Звонки'}).click();await page.getByRole('dialog',{name:'Звонки',exact:true}).waitFor();await page.locator('.call-history-row').waitFor();await page.getByRole('button',{name:'Звук и камера',exact:true}).click();await page.getByRole('dialog',{name:'Звук и камера',exact:true}).waitFor();await page.getByRole('button',{name:'Проверить микрофон',exact:true}).click();await page.getByRole('button',{name:'Остановить проверку',exact:true}).waitFor();await page.getByRole('button',{name:'Остановить проверку',exact:true}).click();assert.ok(await page.getByLabel('Микрофон',{exact:true}).locator('option').count()>1);await page.getByLabel('Камера',{exact:true}).selectOption({index:1});assert.ok(await page.evaluate(()=>JSON.parse(localStorage.getItem('volna.call.devices')).camera));await page.getByRole('button',{name:'Проверить камеру',exact:true}).click();await page.getByLabel('Предпросмотр камеры').waitFor();assert.equal(await page.getByLabel('Предпросмотр камеры').evaluate(el=>el.srcObject.getVideoTracks()[0].getSettings().deviceId),await page.evaluate(()=>JSON.parse(localStorage.getItem('volna.call.devices')).camera));await page.getByRole('button',{name:'Остановить камеру',exact:true}).click();await page.getByLabel('Закрыть Звук и камера').click();
@@ -49,5 +87,5 @@ try{
  await page.getByLabel('Закрыть эмодзи').click();await page.getByLabel('Настройки и действия',{exact:true}).click();await page.getByRole('switch',{name:'Ночной режим',exact:true}).click();await page.waitForFunction(()=>document.documentElement.dataset.theme==='dark');await page.getByLabel('Эмодзи',{exact:true}).click();await page.locator('.emoji-docked').waitFor();await page.screenshot({path:'/tmp/volna29-screens/windows-1436-dark.png'});await page.getByLabel('Закрыть эмодзи').click();
  await page.getByLabel('Настройки и действия',{exact:true}).click();await page.locator('.main-menu .app-menu-content>button').filter({hasText:'Звонки'}).click();assert.notEqual(await page.locator('.desktop-calls-dialog').evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(255, 255, 255)');await page.getByRole('button',{name:'Очистить историю',exact:true}).click();await page.getByRole('button',{name:'Очистить',exact:true}).click();await page.getByText('История звонков пока пуста',{exact:true}).waitFor();await page.getByLabel('Закрыть Звонки').click();await page.locator('.call-history-bubble').waitFor({state:'hidden'});
  await page.getByLabel('Все закреплённые сообщения').click();await page.getByRole('button',{name:'Открепить сообщения · 2',exact:true}).click();await page.getByRole('button',{name:'Открепить',exact:true}).click();await page.getByLabel('Сообщение',{exact:true}).waitFor();assert.equal(await page.getByLabel('Все закреплённые сообщения').count(),0);assert.equal(await page.locator('.messages [data-message-id]').count(),4);
- assert.deepEqual(errors,[]);console.log('PASS: production Windows layout, folder rail, adaptive emoji dock, pin list, modal contacts/history, microphone test and camera selection, delayed send preserves focus and next draft');
+ assert.deepEqual(errors,[]);console.log('PASS: production Windows layout, settings search, desktop preferences, themes, privacy, folder rail, adaptive emoji dock, pin list, modal contacts/history, microphone test and camera selection, delayed send preserves focus and next draft');
 }finally{await browser.close();await vite.close();await api.close();await unlink(html);await unlink(js);}

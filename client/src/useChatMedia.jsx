@@ -11,7 +11,7 @@ export default function useChatMedia(file,gallery,token,actions){
   pending.current.add(direction);setLoading(true);const controller=new AbortController();controllers.current.add(controller);
   try{const anchor=itemsRef.current.find(f=>mediaKey(f)===keyRef.current)||file;const result=await actions.mediaPage(anchor,{direction,albumId:file.viewerAlbum,cursor:direction==='around'?null:state[direction+'Cursor']},controller.signal);if(controller.signal.aborted)return;
    const files=result.items.map(row=>({...row.message.attachment,mediaId:row.mediaId,message:row.message})).filter(f=>!removed.current.has(mediaKey(f)));
-   setItems(rows=>direction==='around'?files:mergeMedia(rows,files));
+   setItems(rows=>direction==='around'?mergeMedia(files):mergeMedia(rows,files));
    setPage(old=>direction==='around'?result:{...old,[direction+'Cursor']:result[direction+'Cursor'],[direction==='before'?'hasMoreBefore':'hasMoreAfter']:result[direction==='before'?'hasMoreBefore':'hasMoreAfter']});setError('');
   }catch(e){if(e.name==='AbortError')return;if([401,403,404].includes(e.status)){setItems([]);actions.onUnavailable?.();}setError(e.message);}
   finally{controllers.current.delete(controller);pending.current.delete(direction);if(!controller.signal.aborted)setLoading(pending.current.size>0);}

@@ -1,7 +1,22 @@
 import {useEffect,useRef} from 'react';
 import {messageMenuContains} from './message-popup.mjs';
 export const reactions=['👍','❤️','😂','🔥','🎉','😢','👏','😍','🤔','😮','🙏','💯','👎','🥰','🤣','😎','😭','🤝','💪','👋','✨','💙','😡','🤗'];
-export function groupMessages(messages){const groups=[];for(const m of messages){const last=groups.at(-1);if(m.album_id&&last?.[0].album_id===m.album_id&&last[0].sender_id===m.sender_id)last.push(m);else groups.push([m]);}return groups;}
+export function groupMessages(messages){
+ const groups=[];
+ for(const m of messages){
+  const last=groups.at(-1),first=last?.[0];
+  if(m.album_id&&first?.album_id===m.album_id&&first.chat_id===m.chat_id&&first.sender_id===m.sender_id)last.push(m);
+  else groups.push([m]);
+ }
+ // Only sort the visual group. Pagination, read markers, replies and captions
+ // continue to use the original message id and chronology.
+ for(const group of groups){
+  if(group.length>1&&group.some(m=>Number.isInteger(m.album_order))){
+   group.sort((a,b)=>(a.album_order??Infinity)-(b.album_order??Infinity)||a.id-b.id);
+  }
+ }
+ return groups;
+}
 export function useMessageGestures(){
  const timer=useRef(null),point=useRef(null),held=useRef(false);const cancel=()=>{clearTimeout(timer.current);point.current=null;};
  useEffect(()=>{const outside=e=>{document.querySelectorAll('.message-actions[open],.chat-actions[open],.app-menu[open]').forEach(d=>{if(!messageMenuContains(d,e.target))d.open=false;});};const key=e=>{const menu=e.target.closest('.message-menu,.app-menu-content,.chat-actions[open]>div');if(menu&&['ArrowDown','ArrowUp','Home','End'].includes(e.key)){const nodes=[...menu.querySelectorAll('button:not(:disabled),a[href]')].filter(n=>n.getClientRects().length);const i=nodes.indexOf(document.activeElement);if(nodes.length){e.preventDefault();nodes[e.key==='Home'?0:e.key==='End'?nodes.length-1:(i+(e.key==='ArrowDown'?1:-1)+nodes.length)%nodes.length].focus();}}if(e.key==='Escape')document.querySelectorAll('details[open]').forEach(d=>d.open=false);};const scroll=e=>{if(e.target.classList?.contains('messages'))document.querySelectorAll('.message-actions[open]').forEach(d=>d.open=false);};document.addEventListener('scroll',scroll,true);document.addEventListener('pointerdown',outside);document.addEventListener('keydown',key);return()=>{document.removeEventListener('scroll',scroll,true);cancel();document.removeEventListener('pointerdown',outside);document.removeEventListener('keydown',key);};},[]);

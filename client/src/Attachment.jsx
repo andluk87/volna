@@ -1,3 +1,4 @@
+import WindowsDocument from './WindowsDocument';
 import WindowsHistoryPhoto from './WindowsHistoryPhoto';
 import {loadWindowsHistory,loadWindowsMedia} from './windows-media-loader';
 import {MusicBubble} from './MusicPlayer';
@@ -15,6 +16,12 @@ import {shareMedia} from './media';
 import deferredPanel from './deferredPanel';
 const PhotoViewer=deferredPanel(()=>import('./PhotoViewer'));
 export default function Attachment({file,token,gallery=[],messageId=null,expressionKind=null}){
+ if(window.volnaDesktop?.platform==='win32'&&messageId&&!expressionKind&&!/^(image|audio|video)\//.test(file.mime)){
+  return <WindowsDocument key={file.id} file={file} token={token} messageId={messageId}/>;
+ }
+ return <MediaAttachment {...{file,token,gallery,messageId,expressionKind}}/>;
+}
+function MediaAttachment({file,token,gallery,messageId,expressionKind}){
  const photoActions=useContext(PhotoActionsContext);
  const windows=window.volnaDesktop?.platform==='win32';
  const historyPhoto=windows&&!!messageId&&!expressionKind&&file.mime.startsWith('image/');

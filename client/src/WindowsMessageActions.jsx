@@ -1,4 +1,5 @@
-import React,{useState} from 'react';
+import React,{useEffect,useRef,useState} from 'react';
+import {loadWindowsMedia} from './windows-media-loader';
 
 // A shared stroke weight keeps the small desktop actions legible at 100–150% scaling.
 const paths={
@@ -9,6 +10,7 @@ const paths={
  pin:'m10 5 2.5-2.5 9 9L19 14l-2-1.2-4 4 .3 3.2-9.4-9.4 3.3.3 4-4z M8.5 15.5 3 21',
  unpin:'M2 2l20 20M8.5 15.5 3 21M10 5l2.5-2.5 9 9L19 14l-2-1.2-1.3 1.3M13 16.8l.3 3.2-9.4-9.4 3.3.3 1.4-1.4',
  forward:'m15 5 7 7-7 7v-4c-6.5 0-10 1.5-13 5C3 12 7.5 9 15 9Z',
+ export:'M12 2v13m-5-5 5 5 5-5M4 14v5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5',
  save:'M5 5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16l-7-5-7 5Z',
  select:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM8 12l3 3 5-6',
  delete:'M3 6h18M9 6V3h6v3m-10 0 1 13a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-13M10 10v7m4-7v7',
@@ -18,9 +20,58 @@ function MenuIcon({name}){
  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]}/></svg>;
 }
 
-export default function WindowsMessageActions({message,quickReactions,allowedReactions=null,meId,canSend,canManage,canDelete,
+async function savePhoto(file,blob,signal){
+ if(window.volnaDesktop?.savePhoto){
+  const bytes=await blob.arrayBuffer();
+  signal.throwIfAborted();
+  await window.volnaDesktop.savePhoto({name:file.name,mime:blob.type||file.mime,bytes});
+ }else{
+  const link=document.createElement('a'),url=URL.createObjectURL(blob);
+  link.href=url;link.download=file.name;
+  try{link.click();}finally{setTimeout(()=>URL.revokeObjectURL(url),60000);}
+ }
+}
+
+async function clipboardImage(blob,signal){
+ // Chromium's native image clipboard accepts PNG, even if the original was a JPEG.
+ if(blob.type==='image/png')return blob;
+ const image=await createImageBitmap(blob);
+ try{
+  signal.throwIfAborted();
+  const canvas=new OffscreenCanvas(image.width,image.height);
+  canvas.getContext('2d').drawImage(image,0,0);
+  return await canvas.convertToBlob({type:'image/png'});
+ }finally{image.close();}
+}
+
+export default function WindowsMessageActions({message,token,quickReactions,allowedReactions=null,meId,canSend,canManage,canDelete,
  onSelect,onCopy,onReply,onQuote,onForward,onSave,onPin,onEdit,onDelete,selectedQuote,close,react,expanded,setExpanded}){
  const [copyError,setCopyError]=useState(false);
+ const image=token&&!message.expression&&message.attachment?.mime?.startsWith('image/');
+ const [working,setWorking]=useState(''),[imageError,setImageError]=useState('');
+ const current=useRef(null);
+ useEffect(()=>()=>{current.current?.abort();current.current=null;},[token,message.id]);
+ async function photoAction(kind){
+  if(current.current)return;
+  const task=new AbortController(),{signal}=task;
+  current.current=task;setWorking(kind);setImageError('');
+  try{
+   const file={...message.attachment,messageId:message.id};
+   const blob=await loadWindowsMedia(file,token,signal,0);
+   signal.throwIfAborted();
+   if(kind==='save')await savePhoto(file,blob,signal);
+   else{
+    const png=await clipboardImage(blob,signal);
+    signal.throwIfAborted();
+    await navigator.clipboard.write([new ClipboardItem({'image/png':png})]);
+   }
+   if(!signal.aborted)close();
+  }catch{
+   if(!signal.aborted)setImageError(kind==='save'?'Не удалось сохранить фото':'Не удалось скопировать фото');
+  }finally{
+   if(current.current===task){current.current=null;setWorking('');}
+  }
+ }
  const choices=allowedReactions??quickReactions;
  const more=allowedReactions===null||choices.length>6;
  const hasText=!!message.text?.trim();
@@ -46,9 +97,14 @@ export default function WindowsMessageActions({message,quickReactions,allowedRea
    {canSend&&<button role="menuitem" type="button" onClick={action(()=>onReply(selectedQuote))}><MenuIcon name="reply"/>{selectedQuote?'Ответить с цитатой':'Ответить'}</button>}
    {canSend&&onQuote&&!selectedQuote&&hasText&&<button role="menuitem" type="button" onClick={action(onQuote)}><MenuIcon name="quote"/>Выбрать фрагмент для цитаты</button>}
    {own&&canSend&&!message.poll&&!message.checklist&&<button role="menuitem" type="button" onClick={action(onEdit)}><MenuIcon name="edit"/>Редактировать</button>}
-   {(hasText||message.attachment?.name)&&<button role="menuitem" type="button" aria-keyshortcuts="Control+c" onClick={copy}><MenuIcon name="copy"/>{selectedQuote?'Копировать выделенное':hasText?'Копировать':'Копировать имя файла'}<kbd aria-hidden="true">Ctrl+C</kbd></button>}
-   {copyError&&<div role="alert">Нет доступа к буферу обмена</div>}
    {canManage&&<button role="menuitem" type="button" onClick={action(onPin)}><MenuIcon name={message.pinned?'unpin':'pin'}/>{message.pinned?'Открепить':'Закрепить'}</button>}
+   {image&&<>
+    <button role="menuitem" type="button" onClick={()=>photoAction('save')} aria-disabled={!!working}><MenuIcon name="export"/>{working==='save'?'Загрузка фото…':'Сохранить как…'}</button>
+    <button role="menuitem" type="button" onClick={()=>photoAction('copy')} aria-disabled={!!working} aria-keyshortcuts={!hasText?'Control+c':undefined}><MenuIcon name="copy"/>{working==='copy'?'Копирование…':'Копировать изображение'}</button>
+    {imageError&&<div role="alert">{imageError}</div>}
+   </>}
+   {(hasText||(!image&&message.attachment?.name))&&<button role="menuitem" type="button" aria-keyshortcuts="Control+c" onClick={copy}><MenuIcon name="copy"/>{selectedQuote?'Копировать выделенное':hasText?'Копировать':'Копировать имя файла'}<kbd aria-hidden="true">Ctrl+C</kbd></button>}
+   {copyError&&<div role="alert">Нет доступа к буферу обмена</div>}
    <button role="menuitem" type="button" onClick={action(onForward)}><MenuIcon name="forward"/>Переслать</button>
    <button role="menuitem" type="button" onClick={action(onSave)}><MenuIcon name="save"/>В избранное</button>
    <div role="separator"/>

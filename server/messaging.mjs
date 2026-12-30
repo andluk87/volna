@@ -40,7 +40,7 @@ export function messaging({db,uploads,auth,member,broadcast,userById,json,body,t
   db.exec('BEGIN IMMEDIATE');
   try {
     const columns=new Set(db.prepare('PRAGMA table_info(messages)').all().map(x=>x.name));
-    for(const [name,type] of Object.entries({interactive:'TEXT',expression_id:'TEXT',album_id:'TEXT',attachment_id:'TEXT',reply_to:'INTEGER',reply_quote:'TEXT',edited_at:'TEXT',deleted_at:'TEXT',forwarded_name:'TEXT',forward_source:'INTEGER',transcript:'TEXT',silent:'INTEGER NOT NULL DEFAULT 0',effect:'TEXT'}))
+    for(const [name,type] of Object.entries({interactive:'TEXT',expression_id:'TEXT',album_id:'TEXT',album_order:'INTEGER',attachment_id:'TEXT',reply_to:'INTEGER',reply_quote:'TEXT',edited_at:'TEXT',deleted_at:'TEXT',forwarded_name:'TEXT',forward_source:'INTEGER',transcript:'TEXT',silent:'INTEGER NOT NULL DEFAULT 0',effect:'TEXT'}))
       if(!columns.has(name))db.exec(`ALTER TABLE messages ADD COLUMN ${name} ${type}`);
     db.exec(`CREATE TABLE IF NOT EXISTS attachments(id TEXT PRIMARY KEY,owner_id INTEGER NOT NULL REFERENCES users(id),name TEXT NOT NULL,mime TEXT NOT NULL,size INTEGER NOT NULL,created_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS reactions(message_id INTEGER NOT NULL REFERENCES messages(id),user_id INTEGER NOT NULL REFERENCES users(id),emoji TEXT NOT NULL,PRIMARY KEY(message_id,user_id,emoji));
@@ -74,6 +74,41 @@ export function messaging({db,uploads,auth,member,broadcast,userById,json,body,t
   const mediaPage=chatMedia({db,hydrate:visibleHydrate,member,cutoff});
   const changed=(row,extra={})=>broadcast(row.chat_id,{type:'message-update',message:hydrate(row),...extra});
   const authorized=(id,uid)=>{const row=get(id);if(!row)throw error(404,'Сообщение не найдено');member(row.chat_id,uid);if(row.id<=cutoff(row.chat_id,uid))throw error(404,'Сообщение не найдено');return row;};
+  // Keep the original message IDs, attachments, captions and timeline cursors intact.
+  // The ordinal is presentation metadata local to a single album.
+  function reorderAlbum(row,uid,ids){
+    if(row.sender_id!==uid)throw error(403,'Изменить порядок может только автор альбома');
+    if(!row.album_id)throw error(400,'Сообщение не входит в альбом');
+    if(!Array.isArray(ids)||ids.length<2||ids.length>10||ids.some(id=>!Number.isSafeInteger(id)||id<=0)||
+       new Set(ids).size!==ids.length||!ids.includes(row.id))throw error(400,'Укажите все сообщения альбома без повторов');
+    const changedIds=new Set();
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      canPublish(row.chat_id,uid);
+      const chat=db.prepare('SELECT topic_deleted,parent_id FROM chats WHERE id=?').get(row.chat_id);
+      if(chat.topic_deleted)throw error(404,'Тема удалена');
+      if(chat.parent_id)member(chat.parent_id,uid);
+      const hidden=cutoff(row.chat_id,uid);
+      const members=db.prepare(`SELECT m.id,m.album_order,m.sender_id,m.expression_id,a.mime,a.admin_blocked
+        FROM messages m LEFT JOIN attachments a ON a.id=m.attachment_id
+        WHERE m.chat_id=? AND m.album_id=? AND m.deleted_at IS NULL LIMIT 11`).all(row.chat_id,row.album_id);
+      if(members.some(m=>m.id<=hidden||m.sender_id!==uid||m.admin_blocked||m.expression_id||
+        !m.mime||!m.mime.match(/^(image|video)\//)))throw error(404,'Альбом недоступен');
+      const positions=new Map(members.map(m=>[m.id,m.album_order]));
+      if(ids.length!==members.length||!ids.every(id=>positions.has(id)))throw error(409,'Состав альбома изменился. Откройте его заново');
+      const save=db.prepare('UPDATE messages SET album_order=? WHERE id=?');
+      ids.forEach((id,index)=>{
+        if(positions.get(id)===index)return;
+        save.run(index,id);changedIds.add(id);
+      });
+      db.exec('COMMIT');
+    }catch(e){db.exec('ROLLBACK');throw e;}
+    return ids.map(id=>{
+      const message=hydrate(get(id));
+      if(changedIds.has(id))broadcast(row.chat_id,{type:'message-update',message,notify:false});
+      return visibleReply(message,uid);
+    });
+  }
   const clientId=value=>{if(typeof value!=='string'||!/^[a-zA-Z0-9-]{16,64}$/.test(value))throw error(400,'Некорректный идентификатор сообщения');return value;};
   function insert(chat,uid,data,{scheduledReuse=false}={}){
     canPublish(chat,uid);
@@ -308,7 +343,7 @@ export function messaging({db,uploads,auth,member,broadcast,userById,json,body,t
       const chat=Number(messages[1]),action=messages[2];member(chat,uid);
       if(method==='GET'){
         const hidden=cutoff(chat,uid);
-        if(action==='media'&&url.searchParams.has('album_id')){const album=url.searchParams.get('album_id');if(!album||album.length>160)throw error(400,'Некорректный альбом');const rows=db.prepare('SELECT * FROM messages WHERE chat_id=? AND album_id=? AND id>? AND deleted_at IS NULL ORDER BY id LIMIT 10').all(chat,album,hidden);json(res,200,rows.map(row=>visibleHydrate(row,uid)));return true;}
+        if(action==='media'&&url.searchParams.has('album_id')){const album=url.searchParams.get('album_id');if(!album||album.length>160)throw error(400,'Некорректный альбом');const rows=db.prepare('SELECT m.* FROM messages m JOIN attachments a ON a.id=m.attachment_id AND a.admin_blocked=0 WHERE m.chat_id=? AND m.album_id=? AND m.id>? AND m.deleted_at IS NULL ORDER BY m.album_order,m.id LIMIT 10').all(chat,album,hidden);json(res,200,rows.map(row=>visibleHydrate(row,uid)));return true;}
         if(action==='media'&&(url.searchParams.has('direction')||url.searchParams.has('anchorMediaId')||url.searchParams.has('cursor')||['photo','video','photo_video'].includes(url.searchParams.get('type')))){json(res,200,mediaPage(chat,uid,url.searchParams));return true;}
         if(action==='messages'&&url.searchParams.get('forum')==='1'){
           const group=db.prepare('SELECT kind,parent_id FROM chats WHERE id=?').get(chat);if(group.kind!=='group'||group.parent_id)throw error(400,'Общая лента доступна только для основной группы');
@@ -344,7 +379,7 @@ export function messaging({db,uploads,auth,member,broadcast,userById,json,body,t
         const message=hydrate(result.row);if(result.created)broadcast(chat,{type:'message',message});onMessage(result.row);json(res,result.created?201:200,visibleReply(message,uid));return true;
       }
     }
-    const messageMatch=path.match(/^\/api\/messages\/(\d+)(?:\/(edit|delete|react|pin|forward|transcribe|vote|check))?$/);
+    const messageMatch=path.match(/^\/api\/messages\/(\d+)(?:\/(edit|delete|react|pin|forward|transcribe|vote|check|album-order))?$/);
     if(messageMatch){
       let row=authorized(Number(messageMatch[1]),uid);const action=messageMatch[2];
       if(method==='GET'&&!action){json(res,200,visibleHydrate(row,uid));return true;}
@@ -379,6 +414,7 @@ export function messaging({db,uploads,auth,member,broadcast,userById,json,body,t
       const data=await body(req);
       row=authorized(Number(messageMatch[1]),uid);
       if(row.deleted_at){if(action==='delete'&&(row.sender_id===uid||canModerate(row.chat_id,uid))){json(res,200,visibleHydrate(row,uid));return true;}throw error(410,'Сообщение удалено');}
+      if(action==='album-order'){json(res,200,reorderAlbum(row,uid,data.message_ids));return true;}
       let reactionEvent;
       if(action==='vote'||action==='check'){
         const interactive=row.interactive?JSON.parse(row.interactive):null;

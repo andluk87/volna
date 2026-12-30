@@ -1,0 +1,117 @@
+/* Keep the 28px native caption area in sync with electron/window-chrome.cjs. */
+:root[data-desktop=true][data-theme=dark]{
+ --panel:#17212b;--bg:#0e1621;--input:#242f3d;--hover:#202b36;--text:#f5f5f5;
+ --in:#182533;--muted:#879bad;--border:#0e162144;--desktop-blue:#66b9f4;
+}
+:root[data-desktop=true][data-theme=dark][data-background=pattern]:is([data-default-wallpaper=true],[data-theme-variant=tinted]) .app::before{background:#0e1621}
+:root[data-desktop=true][data-theme=dark][data-background=pattern]:is([data-default-wallpaper=true],[data-theme-variant=tinted]) .app::after{opacity:0}
+:root[data-desktop=true] .modal-backdrop{background:#0008;backdrop-filter:none}
+:root[data-desktop=true] .modal-backdrop:has(>.windows-send){padding:8px}
+:root[data-desktop=true] .composer .quick-emoji-popup:has(>.emoji-panel),
+:root[data-desktop=true] .conversation .composer>.emoji-panel:not(.emoji-docked){
+ width:min(340px,100%);border:0;border-radius:6px;box-shadow:0 3px 14px #0005
+}
+:root[data-desktop=true] .composer .quick-emoji-popup:has(>.emoji-panel){width:min(340px,calc(100vw - 80px));right:-32px}
+:root[data-desktop=true] .composer .quick-emoji-popup>.emoji-panel,
+:root[data-desktop=true] .conversation .composer>.emoji-panel:not(.emoji-docked){
+ height:min(408px,calc(100dvh - 120px));max-height:calc(100dvh - 120px);border-radius:6px
+}
+:root[data-desktop=true] .conversation .composer>.emoji-panel:not(.emoji-docked){right:8px;bottom:calc(100% + 4px)}
+:root[data-desktop=true] .attach-menu .app-menu-content{border-radius:6px;box-shadow:0 2px 12px #0004;padding:5px 0}
+:root[data-desktop=true] .attach-menu .app-menu-content button{min-height:34px;padding:6px 16px;gap:14px;border-radius:0;font:inherit;font-size:13px}
+
+/* File confirmation is a single dialog on Windows, even for mixed batches. */
+:root[data-desktop=true] .modal.windows-send{
+ position:relative;width:min(364px,100%);max-width:100%;height:auto;
+ max-height:calc(100dvh - var(--window-titlebar-height,0px) - 16px);overflow:auto;
+ margin:0;padding:0 28px 10px;border:0;border-radius:7px;box-shadow:0 4px 18px #0004;
+ color:var(--text);background:var(--panel);display:block;text-align:left;scrollbar-width:thin
+}
+:root[data-desktop=true] .modal.windows-send>header{position:static;background:none;height:52px;padding:0;margin:0;border:0}
+:root[data-desktop=true] .modal.windows-send>header h2{color:inherit;font-weight:600;line-height:22px;font-size:16px;margin:0}
+.windows-send>header>button{display:none}
+.windows-send-body{display:flex;flex-direction:column;align-items:stretch;gap:0;min-width:0}
+.windows-send-body button{background:transparent;border:0;border-radius:5px;color:var(--muted);font:inherit;cursor:pointer;display:grid;place-items:center;min-height:0;padding:0;margin:0}
+.windows-send-body button svg{width:20px;height:20px}
+.windows-send-body button:not(:disabled):hover{color:var(--text);background:var(--hover)}
+.windows-send-body button:disabled{opacity:.5;cursor:default}
+.windows-send-body .windows-options{position:absolute;right:9px;top:8px;width:36px;height:36px}
+.windows-send .windows-send-list{overflow-y:auto;overscroll-behavior:contain;max-height:min(398px,48dvh);scrollbar-width:thin}
+.windows-send .windows-send-item{min-width:0;position:relative}
+.windows-send .as-files .windows-send-item.draft-file{display:flex!important;align-items:center;width:100%;max-width:none;gap:11px;min-height:52px;margin:0;padding:4px 0;background:none;border:0;border-radius:0}
+.windows-send-body .windows-file-icon{display:grid;padding:0;place-items:center;flex:none;width:44px;height:44px;border-radius:50%;background:#469dcf;color:white}
+.windows-file-icon svg{width:24px;height:24px}
+.windows-send-name{flex:1;min-width:0;line-height:21px}
+.windows-send-name strong,.windows-send-name small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px}
+.windows-send-name strong{font-weight:600}
+.windows-send-name small{color:var(--muted)}
+.windows-item-actions{display:flex;align-items:center}
+.windows-send-body .windows-item-actions button{width:28px;height:30px}
+.windows-send-body .windows-item-actions button svg{width:16px;height:16px}
+.windows-send .as-media{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px}
+.windows-send .as-media .windows-send-item{height:min(145px,26dvh);display:grid;place-items:center;container-type:size;overflow:hidden}
+.windows-send .as-media .windows-send-item:only-child{grid-column:span 2;height:min(304px,45dvh)}
+.windows-send .as-media :is(img,video){display:block;width:100%;height:100%;object-fit:contain;min-width:0;min-height:0;border-radius:4px}
+.windows-send .as-media img.turned{width:100cqh;height:100cqw;position:absolute;left:50%;top:50%;translate:-50% -50%}
+.windows-send-body .as-media .windows-item-actions,.windows-send-body .windows-rotate{
+ position:absolute;top:4px;right:4px;border-radius:16px;background:#0009;
+}
+.windows-send-body .windows-rotate{right:auto;left:4px;font-size:22px;width:30px;height:30px}
+.windows-send-body .as-media button{color:white;border-radius:50%}
+.windows-send-body .as-media button:not(:disabled):hover{background:#000b}
+.windows-send .windows-compress{display:flex;align-items:center;gap:9px;min-height:32px;margin:8px 0 0;font-size:13px;cursor:pointer}
+.windows-send .windows-compress input{margin:0;width:16px;height:16px;accent-color:var(--desktop-blue)}
+.windows-send .windows-caption{position:relative;display:grid;gap:1px;align-items:end;grid-template-columns:minmax(0,1fr) 30px;margin:10px 0 7px;border-bottom:2px solid var(--border)}
+.windows-send .windows-caption:focus-within{border-color:var(--desktop-blue)}
+.windows-send .windows-caption label{grid-column:span 2;margin:0;color:var(--desktop-blue);font-size:13px;font-weight:500;line-height:18px}
+.windows-send .windows-caption textarea{
+ box-sizing:border-box;min-height:29px;max-height:min(116px,25dvh);overflow-y:auto;resize:none;
+ width:100%;color:var(--text);font:inherit;font-size:14px;line-height:20px;background:none;border:0;
+ margin:0;padding:2px 0 6px;outline:none;border-radius:0;box-shadow:none
+}
+.windows-send-body .windows-caption .windows-emoji{width:30px;height:30px}
+.windows-send-body .windows-caption .windows-emoji svg{width:24px;height:24px}
+.windows-send-body .windows-popup{
+ position:absolute;right:16px;top:42px;padding:5px 0;z-index:2;background:var(--panel);
+ border:1px solid var(--border);border-radius:6px;box-shadow:0 3px 16px #0005
+}
+.windows-send-body .windows-popup button{display:flex;width:100%;align-items:center;gap:12px;padding:7px 16px;color:var(--text);font-size:13px}
+.windows-send-body .windows-caption .windows-popup{top:auto;bottom:34px;right:0;display:grid;grid-template-columns:repeat(6,1fr);padding:4px}
+.windows-send-body .windows-caption .windows-popup button{display:grid;width:35px;height:35px;padding:0;font-size:21px}
+.windows-send .windows-send-body p[role=alert]{color:#e06b6e;line-height:18px;margin:4px 0}
+.windows-send-footer{display:flex;align-items:center;gap:6px;justify-content:flex-end;margin:2px -11px 0}
+.windows-send-body .windows-send-footer button{font-weight:600;font-size:14px;color:var(--desktop-blue);height:36px;padding:0 10px}
+.windows-send-footer button:first-child{margin-right:auto}
+.windows-send .windows-send-body input[type=file][hidden]{display:none}
+@media(max-width:370px){
+ :root[data-desktop=true] .modal.windows-send{padding:0 14px 8px}
+ .windows-send-body .windows-send-footer button{font-size:13px;padding:0 6px}
+ .windows-send-footer{gap:1px;margin-inline:0}
+}
+
+/* Match the transfer card to the document that replaces it. */
+:root[data-desktop=true] .messages .upload-card{
+ position:relative;min-width:0;width:min(268px,94%);max-width:94%;padding:8px 12px;border-radius:16px 16px 4px 16px
+}
+:root[data-desktop=true] .messages .upload-card:has(.local-attachment){width:min(356px,94%)}
+:root[data-desktop=true] .upload-card .upload-control{flex:0 0 44px;width:44px;height:44px;background:var(--accent);color:white}
+:root[data-desktop=true] .upload-card .upload-control>svg:first-child{width:44px;height:44px}
+:root[data-desktop=true] .upload-card .upload-control>svg+svg{width:23px;height:23px}
+:root[data-desktop=true] .upload-card .upload-file-copy{gap:2px;flex:1}
+:root[data-desktop=true] .upload-card .upload-file-copy strong{font-size:13px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;line-height:20px}
+:root[data-desktop=true] .upload-card .upload-file-copy span{font-size:12px;color:color-mix(in srgb,var(--text) 70%,var(--desktop-blue));line-height:18px;margin-right:55px}
+:root[data-desktop=true] .upload-card:not(:has(.upload-caption,.message-meta button)) .message-meta{position:absolute;right:9px;bottom:8px;display:flex;align-items:center;gap:4px}
+:root[data-desktop=true] .upload-card .local-attachment img{max-width:70px;max-height:72px}
+@media(prefers-reduced-motion:no-preference){
+ :root[data-desktop=true][data-animations=true] .windows-send{animation:win-confirm .13s ease-out}
+ :root[data-desktop=true][data-animations=true] .windows-send .as-media img{transition:transform .16s ease}
+ @keyframes win-confirm{from{opacity:0;translate:0 4px}to{opacity:1;translate:0 0}}
+}
+:root[data-desktop=true] .conversation-head .chat-header-menu>.app-menu-content{border-radius:6px;min-width:230px;padding:5px 0}
+:root[data-desktop=true] .conversation-head .chat-header-menu>.app-menu-content>button{height:34px;padding:6px 15px;gap:14px;font-size:13px;border-radius:0}
+:root[data-desktop=true] .chat-header-menu>.app-menu-content>button.danger{color:#e44f61}
+:root[data-desktop=true] .modal.windows-chat-dialog{width:min(390px,100%);padding:16px 21px;border-radius:8px}
+.windows-chat-dialog>button.windows-draft-row{display:grid;gap:3px;text-align:left;width:100%;margin:0;padding:10px;border-radius:5px;grid-template-columns:minmax(0,1fr)}
+.windows-chat-dialog .windows-draft-row:hover{background:var(--hover)}
+.windows-chat-dialog .windows-draft-row span{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.windows-chat-dialog footer button{font-weight:600;color:var(--desktop-blue);padding:8px}

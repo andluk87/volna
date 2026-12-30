@@ -1,0 +1,70 @@
+/* An inline edit strip and a transient, keyboard-accessible album board. */
+[data-desktop=true] .conversation .draft-context:has(>.windows-edit-context) {
+ width:100%;margin:0;padding:0;border:0;border-radius:0;box-shadow:none;
+ background:var(--panel);container:edit-strip / inline-size
+}
+[data-desktop=true] .conversation .draft-context>.windows-edit-context:not(.draft-files) {
+ display:flex;gap:10px;align-items:center;min-height:48px;
+ border:0;border-radius:0;padding:6px 6px 6px 13px;background:none
+}
+[data-desktop=true] .windows-edit-context>svg {width:20px;height:20px;flex:none;color:var(--desktop-blue);margin-right:8px}
+[data-desktop=true] .draft-context .windows-edit-context .windows-edit-picture {
+ display:grid;place-items:center;flex:0 0 32px;width:32px;height:32px;
+ background:var(--input);border-radius:3px;overflow:hidden
+}
+[data-desktop=true] .windows-edit-picture img {height:32px;width:32px;object-fit:cover}
+[data-desktop=true] .windows-edit-copy {display:grid;min-width:0;flex:1;font-size:14px;line-height:18px;color:var(--muted)}
+[data-desktop=true] .draft-context .windows-edit-copy strong {font-size:14px;font-weight:600}
+[data-desktop=true] .conversation .draft-context .windows-edit-context>button {
+ display:flex;align-items:center;gap:8px;font-size:13px;
+ min-height:34px;padding:7px;border-radius:6px
+}
+[data-desktop=true] .conversation .windows-edit-context .windows-order-open {color:var(--desktop-blue)}
+[data-desktop=true] .windows-edit-context>button:hover {background:var(--hover)}
+[data-desktop=true] .windows-edit-context>button>svg {width:20px;height:20px}
+@container edit-strip (max-width:440px) {
+ [data-desktop=true] .conversation .draft-context .windows-order-open span {display:none}
+}
+[data-desktop=true] .modal.windows-order {
+ display:flex;flex-direction:column;overflow:auto;width:min(364px,100%);padding:0;
+ max-height:calc(100dvh - var(--window-titlebar-height,0px) - 36px);
+ border:0;border-radius:9px;background:var(--panel)
+}
+[data-desktop=true] .modal.windows-order header {
+ margin:0;padding:0 10px 0 24px;min-height:48px;flex:none;border:none
+}
+[data-desktop=true] .modal.windows-order header h2 {margin:0;font-size:17px;font-weight:600}
+[data-desktop=true] .modal.windows-order header button {width:32px;height:32px;padding:7px;color:var(--muted)}
+[data-desktop=true] .windows-order-grid {
+ display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;
+ padding:13px 18px;min-height:104px;max-height:410px;overflow-y:auto;
+ overscroll-behavior:contain;scrollbar-width:thin;background:var(--bg)
+}
+[data-desktop=true] .windows-order-grid .windows-order-cell {
+ position:relative;display:grid;place-items:center;overflow:hidden;isolation:isolate;
+ width:100%;aspect-ratio:1.32;padding:0;background:var(--input);
+ border-radius:3px;cursor:grab;user-select:none
+}
+[data-desktop=true] .windows-order-grid .windows-order-cell:active {cursor:grabbing}
+[data-desktop=true] .windows-order-cell[data-target] {outline:3px solid var(--desktop-blue);outline-offset:1px}
+[data-desktop=true] .windows-order-cell>* {pointer-events:none}
+[data-desktop=true] .windows-order-cell img {position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+[data-desktop=true] .windows-order-cell>span[aria-hidden] {
+ position:absolute;right:5px;top:5px;width:20px;height:20px;line-height:20px;
+ border-radius:50%;font-weight:600;font-size:12px;background:#101b2cba;color:white
+}
+[data-desktop=true] .windows-order-cell:is(:hover,:focus-visible,[data-target])>span[aria-hidden] {background:var(--desktop-blue);color:var(--desktop-blue-ink)}
+[data-desktop=true] .windows-order-fallback {max-width:100%;font-size:12px;color:var(--muted);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+[data-desktop=true] .windows-order-fallback svg {display:block;width:24px;height:24px;margin:auto}
+[data-desktop=true] .modal.windows-order p {
+ flex:none;margin:0;padding:14px 20px 4px;line-height:18px;font-size:13px;
+ text-align:center;overflow-wrap:anywhere;color:var(--muted)
+}
+[data-desktop=true] .modal.windows-order p[role=alert] {color:var(--danger,var(--text))}
+[data-desktop=true] .modal.windows-order footer {flex:none;margin:0;padding:12px 14px;display:flex;justify-content:flex-end;gap:10px}
+[data-desktop=true] .modal.windows-order footer button {
+ padding:8px 12px;color:var(--desktop-blue);font-size:14px;font-weight:600;
+ text-transform:none;border-radius:5px;background:none
+}
+[data-desktop=true] .modal.windows-order footer button:enabled:hover {background:var(--hover)}
+[data-desktop=true] .modal.windows-order footer button:disabled {opacity:.55}

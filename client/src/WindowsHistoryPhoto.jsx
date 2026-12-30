@@ -39,13 +39,15 @@ const sizes=new WeakMap();
 function applySize(node,width,height){
  if(!width||!height||node.closest('.info-media-grid,.media-album'))return;
  const ratio=width/height;
- const target=Math.max(138,Math.min(378,width,Math.round(416*ratio)));
+ // Match the maximum album width while keeping portraits in one square.
+ const edge=430;
+ const target=Math.max(138,Math.min(edge,width,Math.round(edge*ratio)));
  const el=node.closest('.messages');
  const pinned=el&&el.scrollHeight-el.scrollTop-el.clientHeight<2;
  const above=el&&!pinned&&node.getBoundingClientRect().bottom<=el.getBoundingClientRect().top+1;
  const old=above?node.getBoundingClientRect().height:0;
  node.style.setProperty('--history-width',target+'px');
- node.style.setProperty('--history-ratio',Math.max(target/416,Math.min(ratio,target/94)));
+ node.style.setProperty('--history-ratio',Math.max(target/edge,Math.min(ratio,target/94)));
  // .messages opts out of browser anchoring for pagination. Keep the same line
  // under the pointer if a portrait replaces a shorter placeholder above it.
  if(pinned)el.scrollTop=el.scrollHeight;

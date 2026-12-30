@@ -83,13 +83,13 @@ function snapshotOf(draft){
  return {text,entities,file,files,voice,edit:null,reply:reply?{id:reply.id,quote:reply.quote||null}:null};
 }
 
-export async function savePending(item,clearDraft=false){
+export async function savePending(item,clearDraft=false,sourceDraft=item.snapshot){
  const {clientId:key,chat_id:chat,owner,options,snapshot,created}=item;
  if(!validOwner(owner))return;
  const row={server,owner,key,chat,created,snapshot:snapshotOf(snapshot),options};
  await transaction(clearDraft?stores:['outbox'],'readwrite',tx=>{
   tx.objectStore('outbox').put(row);
-  if(clearDraft)removeMatchingDraft(tx.objectStore('drafts'),owner,chat,snapshot);
+  if(clearDraft)removeMatchingDraft(tx.objectStore('drafts'),owner,chat,sourceDraft);
  });
 }
 

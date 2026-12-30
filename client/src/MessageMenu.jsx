@@ -80,9 +80,16 @@ export default function MessageMenu(props){
  },[open,expanded,close,point,windows,allowedReactions===null]);
  const action=(callback)=>()=>{close();callback();};
  const own=message.sender_id===meId;
+ const quick=windows&&!message.album_id&&(allowedReactions??quickReactions)?.[0];
+ const picked=quick&&message.reactions?.some(r=>r.user_id===meId&&r.emoji===quick);
  return <><details ref={owner} className="message-actions" data-menu-owner={id} onToggle={toggle}>
   <summary onPointerDown={captureSelection} aria-label={'Действия сообщения '+message.id} aria-haspopup={windows?'menu':undefined} aria-controls={windows&&open?id:undefined} aria-expanded={open}><Icon name="more"/></summary>
- </details>{open&&createPortal(<div ref={popup} className={'message-popup'+(expanded?' message-popup-expanded':'')} data-message-menu-owner={id} id={windows?id:undefined}
+ </details>
+ {quick&&<button type="button" className="windows-quick-reaction" tabIndex={-1}
+  aria-label={'Быстрая реакция '+quick} aria-pressed={!!picked}
+  title={(picked?'Снять реакцию ':'Поставить реакцию ')+quick}
+  onMouseDown={e=>e.preventDefault()} onClick={()=>react(quick)}>{quick}</button>}
+ {open&&createPortal(<div ref={popup} className={'message-popup'+(expanded?' message-popup-expanded':'')} data-message-menu-owner={id} id={windows?id:undefined}
    data-windows-menu={windows||undefined} onKeyDown={windows?windowsMenuKeys:undefined} tabIndex={windows?-1:undefined}
    onContextMenu={windows?event=>{event.stopPropagation();if(!event.target.closest('input'))event.preventDefault();}:undefined}>
   {expanded&&allowedReactions===null?<EmojiPicker reaction onPick={react} onClose={collapse}/>:windows?

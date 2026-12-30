@@ -17,3 +17,12 @@ test('saved widths are clamped and mobile uses the screen width',()=>{
  assert.equal(columnLayout(700,true,392).mobile,true);
  assert.equal(columnLayout(700,false,360).mobile,false);
 });
+test('Windows folder rail shares the sidebar but respects custom widths',()=>{
+ assert.equal(columnLayout(1102,true,null,true).sidebar,416);
+ assert.equal(columnLayout(1102,true,null,false).sidebar,347);
+ assert.equal(columnLayout(1102,true,368,true).sidebar,368);
+ assert.equal(columnLayout(1102,false,null,true).sidebar,360);
+ assert.equal(columnLayout(760,true,null,true).sidebar,760);
+ assert.equal(columnLayout(1270,true,null,true).dockEmoji,false);
+ assert.equal(columnLayout(1280,true,null,true).dockEmoji,true);
+});

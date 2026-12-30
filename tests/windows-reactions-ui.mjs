@@ -52,7 +52,12 @@ try{
  const menuitem=name=>popup.getByRole('menuitem',{name,exact:true});
  const button=name=>popup.getByRole('button',{name,exact:true});
  const screenshot=async name=>{if(process.env.MENU_SCREENSHOTS)await page.screenshot({path:process.env.MENU_SCREENSHOTS+'/'+name+'.png'});};
- await open();await row.locator('.message-text').click({button:'right'});await bounds();
+ await open();
+ const quick=row.getByRole('button',{name:'Быстрая реакция 👍',exact:true});
+ const thumbs=row.getByRole('button',{name:'Реакция 👍',exact:true});
+ await row.hover();await quick.click();await thumbs.waitFor();
+ await row.hover();await quick.click();await thumbs.waitFor({state:'hidden'});
+ await row.locator('.message-text').click({button:'right'});await bounds();
  assert.equal(await menuitem('Удалить у всех').count(),0);
  await active('[role=menuitem]');await key('ArrowUp');await active('[aria-label="Реакция 👍"]');
  await key('ArrowRight');await active('[aria-label="Реакция ❤️"]');await key('Enter');
@@ -83,7 +88,7 @@ try{
  await screenshot('restricted');
  await key('Escape');await active('.reaction-expand');await button('Другие реакции').click();await button('Реакция 🌊').click();
  await row.getByRole('button',{name:'Реакция 🌊'}).waitFor();
- setPolicy([]);await open();await row.locator('.message-text').click({button:'right'});await bounds();
+ setPolicy([]);await open();assert.equal(await row.locator('.windows-quick-reaction').count(),0);await row.locator('.message-text').click({button:'right'});await bounds();
  assert.equal(await popup.getByRole('toolbar').count(),0);await menuitem('Ответить').click();await popup.waitFor({state:'hidden'});
  assert.deepEqual(errors,[]);
  console.log('PASS Windows message actions, scoped reactions, people, keyboard, clipboard, picker and permissions');

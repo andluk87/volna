@@ -3,9 +3,10 @@ import {defaults,fonts,normalizeAppearance,accentText,themePresets,presetPatch,t
 import {Icon,Avatar} from './ui';
 import AudioPlayer from './AudioPlayer';
 import Dialog from './Dialog';
+import {WindowsThemes} from './WindowsPreferences';
 import {wallpaperBlob,saveWallpaper} from './background.mjs';
 export function useAppearance(){
- const [settings,setSettings]=useState(()=>{try{const raw=localStorage.getItem('volna.appearance');return normalizeAppearance(raw?JSON.parse(raw):{theme:localStorage.getItem('volna.theme')||'system',...(window.volnaDesktop?{size:15,radius:13}:{})});}catch{return {...defaults};}});
+ const [settings,setSettings]=useState(()=>{try{const raw=localStorage.getItem('volna.appearance');return normalizeAppearance(raw?JSON.parse(raw):{theme:localStorage.getItem('volna.theme')||(window.volnaDesktop?.platform==='win32'?'dark':'system'),...(window.volnaDesktop?{size:15,radius:13}:{})});}catch{return {...defaults};}});
  useEffect(()=>{const bridge=window.volnaDesktop;if(!bridge)return;let live=true;const apply=color=>{if(live&&/^#[a-f0-9]{6}$/i.test(color||''))setSettings(current=>normalizeAppearance({...current,accent:color}));};const stop=bridge.onSystemAccent?.(apply);bridge.preferences?.().then(value=>value.systemAccent?bridge.systemAccent?.():null).then(apply).catch(()=>{});return()=>{live=false;stop?.();};},[settings.accent]);
  const [wallpaperRevision,setWallpaperRevision]=useState(0);
  useEffect(()=>{const changed=()=>setWallpaperRevision(v=>v+1);window.addEventListener('volna-wallpaper',changed);return()=>window.removeEventListener('volna-wallpaper',changed);},[]);
@@ -41,6 +42,7 @@ function Preview({settings}){
 export default function Appearance({settings,onChange,onClose,saveError,inline=false,page:controlledPage,onNavigate}){
  const [localPage,setLocalPage]=useState('main'),[wallpaperError,setWallpaperError]=useState('');
  const page=controlledPage??localPage,navigate=onNavigate??setLocalPage;
+ const windows=inline&&window.volnaDesktop?.platform==='win32';
  const upload=React.useRef(null),content=React.useRef(null);
  const [now,setNow]=useState(()=>new Date());
  useEffect(()=>{const timer=setInterval(()=>setNow(new Date()),60000);return()=>clearInterval(timer);},[]);
@@ -50,19 +52,20 @@ export default function Appearance({settings,onChange,onClose,saveError,inline=f
  const select=(label,key,options)=><label className="wk-select">{label}<select aria-label={label} value={settings[key]} onChange={e=>onChange({[key]:e.target.value})}>{options.map(([value,text])=><option value={value} key={value}>{text}</option>)}</select></label>;
  const body=<div ref={content} className="appearance-inline wk-appearance" data-page={page}>
  {page==='main'?<>
+  {windows&&<WindowsThemes settings={settings} onChange={onChange}/>}
   <Section title="Настройки">
    <Range label="Размер текста" value={settings.size} min={12} max={20} onChange={size=>onChange({size})}/>
    <Row icon="appearance" label="Фон для чатов" onClick={()=>navigate('background')}/>
    <Row icon="power" label="Энергосбережение" value={settings.powerSaving?'Включено':'Выключено'} onClick={()=>navigate('power')}/>
   </Section>
-  <Section title="Цветовая тема">
+  {!windows&&<Section title="Цветовая тема">
    <ThemeTiles settings={settings} onChange={onChange}/>
    <div role="radiogroup" aria-label="Режим темы">{themeVariants.map(v=><Radio key={v.id} name="appearance-theme" value={v.id} checked={settings.themeVariant===v.id} onChange={()=>onChange(themeVariantPatch(v.id))} label={v.name}/>)}</div>
    {settings.themeVariant==='tinted'&&<div className="wk-accent-picker" aria-label="Акцентный цвет">{['#5288c1','#8774e1','#a76fc1','#d65e89','#d77d43','#2ead88'].map(accent=><button type="button" key={accent} aria-label={'Цвет '+accent} aria-pressed={settings.accent===accent} style={{'--swatch':accent}} onClick={()=>onChange({accent})}><span/></button>)}</div>}
-  </Section>
+  </Section>}
   <Section title="Формат времени"><div role="radiogroup" aria-label="Формат времени">{[['12','12-часовой'],['24','24-часовой']].map(([format,label])=><Radio key={format} name="appearance-time" value={format} checked={settings.timeFormat===format} onChange={()=>onChange({timeFormat:format})} label={label} subtitle={formatTime(now,format)}/>)}</div></Section>
   <details className="wk-extra"><summary>Дополнительное оформление VLN<Icon name="down"/></summary><Section>
-   {select('Шрифт','font',[['system','Roboto'],['neutral','Arial'],['compact','Tahoma']])}
+   {!windows&&select('Шрифт','font',[['system','Roboto'],['neutral','Arial'],['compact','Tahoma']])}
    {select('Плотность сообщений','density',[['minimal','Максимально компактная'],['compact','Компактная'],['standard','Стандартная'],['large','Свободная']])}
    <Range label="Скругление сообщений" value={settings.radius} min={0} max={30} onChange={radius=>onChange({radius})}/>
    <label className="wk-color-input">Акцентный цвет<input aria-label="Акцентный цвет" type="color" value={settings.accent} onChange={e=>onChange({accent:e.target.value})}/></label>

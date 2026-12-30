@@ -100,15 +100,34 @@ try{
   await last.click();
   await page.waitForFunction(()=>document.querySelector('.media-transform img')?.naturalWidth===2304);
   assert.deepEqual(requests().map(url=>url.searchParams.get('preview')),['1',null]);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.media-transform img')).toHaveCount(0);
+  await page.context().grantPermissions(['clipboard-write','clipboard-read'],{origin:origins[0]});
+  await page.evaluate(()=>{window.volnaDesktop.savePhoto=async({name,bytes})=>{
+   window.savedPhoto={name,size:bytes.byteLength};return {saved:true};
+  };});
+  await last.click({button:'right'});
+  await page.getByRole('menuitem',{name:'Сохранить как…',exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>window.savedPhoto)).toEqual({name:'phone.jpg',size:photo.bytes});
+  await expect(page.locator('.message-popup')).toHaveCount(0);
+  await last.click({button:'right'});
+  await page.getByRole('menuitem',{name:'Копировать изображение',exact:true}).click();
+  await expect(page.locator('.message-popup')).toHaveCount(0);
+  assert.deepEqual(await page.evaluate(async()=>{
+   const [item]=await navigator.clipboard.read();
+   const image=await createImageBitmap(await item.getType('image/png'));
+   try{return [image.width,image.height];}finally{image.close();}
+  }),[2304,1536]);
+  assert.deepEqual(requests().map(url=>url.searchParams.get('preview')),['1',null]);
   assert.deepEqual(errors,[]);
   console.log('PASS Windows received thumbnail and opened full image',size,photo.bytes);
  }else if(process.env.VOLNA_TEST_FILES==='1'){
   // Images chosen with File are ordinary documents, including a multi-select.
   const inputs=samples.slice(0,2).map((s,i)=>({name:'original-'+i+'.jpg',mimeType:'image/jpeg',buffer:Buffer.from(s,'base64')}));
   await page.getByLabel('Выбрать файл',{exact:true}).setInputFiles(inputs);
-  await expect(page.locator('.draft-file')).toHaveCount(2);
-  assert.equal(await page.locator('.draft-file img').count(),0);
-  await page.getByRole('button',{name:'Отправить сообщение',exact:true}).click();
+  await expect(page.locator('.windows-send .windows-send-item')).toHaveCount(2);
+  assert.equal(await page.locator('.windows-send .draft-file img').count(),0);
+  await page.locator('.windows-send .windows-submit').click();
   const cards=page.locator('.messages .document-attachment').filter({hasText:'original-'});
   await expect(cards).toHaveCount(2);
   const documents=app.db.prepare('SELECT a.id,a.mime,a.name,m.album_id FROM messages m JOIN attachments a ON m.attachment_id=a.id WHERE m.sender_id=? ORDER BY m.id').all(alice.user.id);
@@ -120,10 +139,30 @@ try{
   }
   await page.waitForTimeout(300);
   assert.equal(requested().length,0);
+  const downloaded=page.waitForEvent('download');
   await cards.first().getByRole('button',{name:'Загрузить',exact:true}).click();
   await expect.poll(()=>requested().length).toBe(1);
   assert.equal(requested()[0].searchParams.has('preview'),false);
   const {readFile}=await import('node:fs/promises');
+  const result=await downloaded;
+  assert.equal(result.suggestedFilename(),inputs[0].name);
+  assert.deepEqual(await readFile(await result.path()),inputs[0].buffer);
+  // A slow transfer remains cancellable. Closing it must not trigger a save.
+  let resume;
+  const wait=new Promise(resolve=>{resume=resolve;});
+  let extraDownload=false;
+  page.once('download',()=>{extraDownload=true;});
+  await page.route(url=>url.pathname.endsWith(documents[1].id),async route=>{
+   await wait;await route.continue().catch(()=>{});
+  },{times:1});
+  try{
+   await cards.last().getByRole('button',{name:'Загрузить',exact:true}).click();
+   await expect(cards.last().locator('.file-progress')).toBeVisible();
+   await cards.last().getByRole('button',{name:'Отменить загрузку',exact:true}).click();
+   await expect(cards.last().getByRole('button',{name:'Загрузить',exact:true})).toBeVisible();
+  }finally{resume();}
+  await page.waitForTimeout(300);
+  assert.equal(extraDownload,false);
   for(const [i,doc] of documents.entries())assert.deepEqual(await readFile(dir+'/uploads/'+doc.id),inputs[i].buffer);
   assert.deepEqual(errors,[]);
   console.log('PASS Windows original file cards, preserved bytes and manual loading');
@@ -133,15 +172,23 @@ try{
  // Start counting after the first viewport has finished loading. The last
  // prefetch can start while we wait for the in-memory thumbnail above.
  const settled=async()=>{
-  await expect.poll(()=>page.locator('.windows-history-photo[aria-busy="true"]').count()).toBe(0);
-  await expect.poll(()=>active).toBe(0);
+  // The thumbnail queue delays neighboring rows for 170ms. A zero active
+  // count by itself does not mean that layout and prefetching are settled.
+  const busy=()=>page.locator('.windows-history-photo[aria-busy="true"]').count();
+  await expect.poll(async()=>{
+   if(active||await busy())return false;
+   const before=gets.length;
+   await page.waitForTimeout(380);
+   return !active&&!(await busy())&&before===gets.length;
+  },{timeout:10000}).toBe(true);
  };
  await settled();
  const initial=gets.length;
  await page.keyboard.press('Escape');
  await open();
  await settled();
- const reopened=gets.length-initial;
+ const seen=new Set(gets.slice(0,initial).map(u=>u.href));
+ const reopened=gets.slice(initial).filter(u=>seen.has(u.href)).length;
  if(reopened)console.log('History requests before and after reopening',gets.map(u=>u.searchParams.get('message_id')),initial);
  assert.ok((await last.evaluate(img=>img.naturalWidth))<=initialSize);
 
@@ -152,14 +199,15 @@ try{
   return row&&{id:row.id,y:row.getBoundingClientRect().top};
  });
  await scroller.evaluate(el=>el.scrollTop=el.scrollHeight*.36);
+ await expect(page.locator('.windows-scroll-date[data-shown]')).toBeVisible({timeout:1500});
  const anchor=await locate();await page.waitForTimeout(750);
  const drift=Math.abs((await page.locator('#'+anchor.id).boundingBox()).y-anchor.y);
  await scroller.evaluate(el=>el.scrollTop=el.scrollHeight);
  await page.waitForTimeout(280);
  const before=gets.length;
  await page.getByLabel('Выбрать фото',{exact:true}).setInputFiles(samples.map((s,i)=>({name:'send-'+i+'.jpg',mimeType:'image/jpeg',buffer:Buffer.from(s,'base64')})));
- await expect(page.locator('.draft-file')).toHaveCount(samples.length);
- await page.getByRole('button',{name:'Отправить сообщение',exact:true}).click();
+ await expect(page.locator('.windows-send .windows-send-item')).toHaveCount(samples.length);
+ await page.locator('.windows-send .windows-submit').click();
  await page.locator('.media-album .image-open img').nth(2).waitFor();
  await page.waitForTimeout(350);
  if(process.env.VOLNA_MEDIA_SHOTS)await page.screenshot({path:process.env.VOLNA_MEDIA_SHOTS+'/album.png'});
@@ -170,6 +218,37 @@ try{
  assert.ok(drift<=2);assert.ok(initial<12);assert.ok(peak<=4);
  assert.ok(gets.every(url=>url.searchParams.has('message_id')));
  assert.deepEqual(await page.locator('.media-album img').evaluateAll(nodes=>nodes.map(i=>i.alt)),['send-0.jpg','send-1.jpg','send-2.jpg']);
+ // Reorder only the presentation. Neither changing order nor navigating
+ // the dialog should upload replacements or change the messages' IDs.
+ const album=page.locator('.messages .media-album').last();
+ const ids=async()=>album.locator('article[data-message-id]').evaluateAll(nodes=>nodes.map(el=>Number(el.dataset.messageId)));
+ const original=await ids(),swapped=[original[1],original[0],original[2]];
+ const dialog=page.getByRole('dialog',{name:'Изменить порядок',exact:true});
+ const cells=dialog.locator('.windows-order-cell');
+ const openOrder=async()=>{
+  await album.locator('.image-open').first().click({button:'right'});
+  await page.getByRole('menuitem',{name:'Редактировать',exact:true}).click();
+  await page.getByRole('button',{name:'Изменить порядок',exact:true}).click();
+  await expect(cells).toHaveCount(3);
+  await expect(cells.locator('img')).toHaveCount(3);
+ };
+ const saveOrder=async expected=>{
+  await dialog.getByRole('button',{name:'Сохранить',exact:true}).click();
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(ids).toEqual(expected);
+  await expect(album.locator('.image-open img')).toHaveCount(3);
+ };
+ await openOrder();
+ await cells.first().press('ArrowRight');
+ await expect(cells.nth(1)).toHaveAttribute('title','send-0.jpg');
+ await saveOrder(swapped);
+ await openOrder();
+ await expect(cells.first()).toHaveAttribute('title','send-1.jpg');
+ await cells.first().dragTo(cells.nth(1));
+ await expect(cells.first()).toHaveAttribute('title','send-0.jpg');
+ await saveOrder(original);
+ assert.equal(posts.length,3);
+ console.log('PASS sent album order via keyboard and drag without re-uploading');
  // The user keeps scrolling while an older page is on the wire.
  let resume;
  const hold=new Promise(r=>resume=r);

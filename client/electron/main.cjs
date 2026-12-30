@@ -73,9 +73,9 @@ if(!app.requestSingleInstanceLock())app.quit();else{
   const root=path.join(app.getAppPath(),'dist');protocol.handle('app',request=>{const file=rendererFile(root,request.url);return file?net.fetch(pathToFileURL(file).toString()):new Response('Not found',{status:404});});
   const mediaConsent=mediaPermissions(path.join(app.getPath('userData'),'media-permissions.json'));
   let microphoneAllowed=mediaConsent.has('audio'),cameraAllowed=mediaConsent.has('video');
-  session.defaultSession.setPermissionCheckHandler((_contents,permission,origin,details)=>trustedRenderer(origin)&&(['notifications','display-capture'].includes(permission)||permission==='media'&&(details.mediaType==='audio'&&microphoneAllowed||details.mediaType==='video'&&cameraAllowed)));
+  session.defaultSession.setPermissionCheckHandler((_contents,permission,origin,details)=>trustedRenderer(origin)&&(['notifications','display-capture','clipboard-sanitized-write'].includes(permission)||permission==='media'&&(details.mediaType==='audio'&&microphoneAllowed||details.mediaType==='video'&&cameraAllowed)));
   session.defaultSession.setPermissionRequestHandler(async(contents,permission,callback,details)=>{
-   if(!trustedRenderer(details.requestingUrl))return callback(false);if(['notifications','display-capture'].includes(permission))return callback(true);
+   if(!trustedRenderer(details.requestingUrl))return callback(false);if(['notifications','display-capture','clipboard-sanitized-write'].includes(permission))return callback(true);
    if(permission!=='media'||!details.mediaTypes?.length||details.mediaTypes.some(type=>!['audio','video'].includes(type)))return callback(false);const audio=details.mediaTypes.includes('audio'),video=details.mediaTypes.includes('video');if((!audio||microphoneAllowed)&&(!video||cameraAllowed))return callback(true);
    try{const result=await dialog.showMessageBox(BrowserWindow.fromWebContents(contents),{type:'question',title:video?'Камера и микрофон':'Микрофон',message:video?'Разрешить камеру для видеозвонка?':'Разрешить микрофон для голосовых сообщений и звонков?',buttons:['Разрешить','Отмена'],defaultId:0,cancelId:1});const allowed=result.response===0;if(allowed){if(audio){microphoneAllowed=true;mediaConsent.grant('audio');}if(video){cameraAllowed=true;mediaConsent.grant('video');}}callback(allowed);}catch{callback(false);}
   });
