@@ -84,7 +84,7 @@ internal fun NativeHistoryPrefetch(
                         try {
                             if (manager == null || manager.isActiveNetworkMetered ||
                                 manager.restrictBackgroundStatus == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED) break
-                            val file = cachedNativeMedia(context, token, photo, api, prefetch = true)
+                            val file = cachedNativePreview(context, token, photo, api, prefetch = true)
                             context.imageLoader.execute(nativeHistoryImageRequest(context, token, photo, file))
                         } catch (cancelled: CancellationException) { throw cancelled }
                         catch (_: Exception) { break }
@@ -130,7 +130,7 @@ internal fun NativeHistoryPhoto(message: VolnaMessage, token: String, crop: Bool
             spinner = false
             try {
                 if (attempt > 0) evictNativeMedia(context, token, message.chatId, message.id)
-                file = cachedNativeMedia(context, token, message, historyApi)
+                file = cachedNativePreview(context, token, message, historyApi)
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { error = true }
         }

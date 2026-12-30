@@ -82,7 +82,6 @@ try{
  const last=page.locator('#message-'+rows.at(-1).id+' img');
  const open=async()=>{await page.locator('.chat-row').filter({hasText:'Борис'}).click();await expect(last).toBeInViewport();await page.waitForTimeout(380);};
  await page.goto(origins[0]+'/app');await open();
- const initial=gets.length;
  const remaining=()=>page.locator('.messages').evaluate(el=>el.scrollHeight-el.scrollTop-el.clientHeight);
  await expect.poll(remaining).toBeLessThan(2);
  const photoBounds=await last.boundingBox(),timeBounds=await page.locator('#message-'+rows.at(-1).id+' > .message-meta').boundingBox();
@@ -103,12 +102,47 @@ try{
   assert.deepEqual(requests().map(url=>url.searchParams.get('preview')),['1',null]);
   assert.deepEqual(errors,[]);
   console.log('PASS Windows received thumbnail and opened full image',size,photo.bytes);
+ }else if(process.env.VOLNA_TEST_FILES==='1'){
+  // Images chosen with File are ordinary documents, including a multi-select.
+  const inputs=samples.slice(0,2).map((s,i)=>({name:'original-'+i+'.jpg',mimeType:'image/jpeg',buffer:Buffer.from(s,'base64')}));
+  await page.getByLabel('Выбрать файл',{exact:true}).setInputFiles(inputs);
+  await expect(page.locator('.draft-file')).toHaveCount(2);
+  assert.equal(await page.locator('.draft-file img').count(),0);
+  await page.getByRole('button',{name:'Отправить сообщение',exact:true}).click();
+  const cards=page.locator('.messages .document-attachment').filter({hasText:'original-'});
+  await expect(cards).toHaveCount(2);
+  const documents=app.db.prepare('SELECT a.id,a.mime,a.name,m.album_id FROM messages m JOIN attachments a ON m.attachment_id=a.id WHERE m.sender_id=? ORDER BY m.id').all(alice.user.id);
+  assert.equal(documents.length,2);
+  const requested=()=>gets.filter(url=>documents.some(doc=>url.pathname.endsWith(doc.id)));
+  for(const [i,doc] of documents.entries()){
+   assert.equal(doc.mime,'application/octet-stream');assert.equal(doc.name,inputs[i].name);
+   assert.equal(doc.album_id,null);
+  }
+  await page.waitForTimeout(300);
+  assert.equal(requested().length,0);
+  await cards.first().getByRole('button',{name:'Загрузить',exact:true}).click();
+  await expect.poll(()=>requested().length).toBe(1);
+  assert.equal(requested()[0].searchParams.has('preview'),false);
+  const {readFile}=await import('node:fs/promises');
+  for(const [i,doc] of documents.entries())assert.deepEqual(await readFile(dir+'/uploads/'+doc.id),inputs[i].buffer);
+  assert.deepEqual(errors,[]);
+  console.log('PASS Windows original file cards, preserved bytes and manual loading');
  }else{
  assert.ok(initialSize>=1000);
 
+ // Start counting after the first viewport has finished loading. The last
+ // prefetch can start while we wait for the in-memory thumbnail above.
+ const settled=async()=>{
+  await expect.poll(()=>page.locator('.windows-history-photo[aria-busy="true"]').count()).toBe(0);
+  await expect.poll(()=>active).toBe(0);
+ };
+ await settled();
+ const initial=gets.length;
  await page.keyboard.press('Escape');
  await open();
+ await settled();
  const reopened=gets.length-initial;
+ if(reopened)console.log('History requests before and after reopening',gets.map(u=>u.searchParams.get('message_id')),initial);
  assert.ok((await last.evaluate(img=>img.naturalWidth))<=initialSize);
 
  const scroller=page.locator('.messages');
@@ -123,7 +157,8 @@ try{
  await scroller.evaluate(el=>el.scrollTop=el.scrollHeight);
  await page.waitForTimeout(280);
  const before=gets.length;
- await page.getByLabel('Выбрать файл',{exact:true}).setInputFiles(samples.map((s,i)=>({name:'send-'+i+'.jpg',mimeType:'image/jpeg',buffer:Buffer.from(s,'base64')})));
+ await page.getByLabel('Выбрать фото',{exact:true}).setInputFiles(samples.map((s,i)=>({name:'send-'+i+'.jpg',mimeType:'image/jpeg',buffer:Buffer.from(s,'base64')})));
+ await expect(page.locator('.draft-file')).toHaveCount(samples.length);
  await page.getByRole('button',{name:'Отправить сообщение',exact:true}).click();
  await page.locator('.media-album .image-open img').nth(2).waitFor();
  await page.waitForTimeout(350);

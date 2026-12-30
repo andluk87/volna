@@ -71,7 +71,55 @@ class NativePhotoUploadTest {
         } finally { decoded.recycle() }
         val batch = NativeAttachmentBatch(41, listOf(selection), "", null, {}, account = 3)
         batch.sendOriginals()
-        assertEquals(original, nativeUploadPayload(batch.files.single()).file)
+        val payload = nativeUploadPayload(batch.files.single())
+        assertEquals(original, payload.file)
+        assertEquals(original.name, payload.name)
+        assertEquals("application/octet-stream", payload.mime)
+        assertFalse(nativeCanSendAlbum(batch.files))
+    }
+
+    @Test fun photoFilesStaySeparateAndOriginalAcrossOutboxRestart() = runBlocking {
+        val sources = listOf(image("Море.jpg", 220, 100), image("Frame.png", 36, 45, true))
+        val media = sources.mapIndexed { index, source ->
+            NativeSelectedAttachment(Uri.fromFile(source), source.name, if (index == 0) "image/jpeg" else "image/png", true)
+        }
+        assertTrue(nativeCanSendAlbum(media))
+        val fromPicker = media.map { nativeChatSelection(it.copy(optimizePhoto = false), "file") }
+        val batch = NativeAttachmentBatch(41, media, "", null, {}, account = 57)
+        batch.sendOriginals()
+        assertEquals(fromPicker, batch.files)
+        assertFalse(nativeCanSendAlbum(fromPicker))
+        assertFalse(nativeCanSendAlbum(listOf(media.first(), fromPicker.last())))
+        batch.caption = "Оригиналы"
+        try {
+            NativeAttachmentOutbox.prepare(context, batch)
+            val restored = NativeAttachmentOutbox.list(context, 57).single()
+            assertFalse(nativeCanSendAlbum(restored.files))
+            restored.files.forEachIndexed { index, file ->
+                assertFalse(file.optimizePhoto)
+                val payload = nativeUploadPayload(file)
+                assertEquals("application/octet-stream", payload.mime)
+                assertEquals(sources[index].name, payload.name)
+                assertArrayEquals(sources[index].readBytes(), payload.file.readBytes())
+                val row = VolnaMessage(42L, 1L, "Test", "", "", false, payload.name, "a".repeat(48), payload.mime,
+                    attachmentSize = payload.length, chatId = 41L)
+                assertFalse(isTimelineMedia(row))
+            }
+        } finally { NativeAttachmentOutbox.remove(context, batch) }
+    }
+
+    @Test fun fileChoiceDoesNotChangeNormalMediaOrStickerUploads() {
+        val image = NativeSelectedAttachment(Uri.parse("content://fixture/photo"), "pic.jpg", "image/jpeg", true)
+        assertEquals(image, nativeChatSelection(image, "camera"))
+        assertEquals(image, nativeChatSelection(image, "gallery"))
+        val sticker = nativeChatSelection(image.copy(name = "leaf.webp", mime = "image/webp", optimizePhoto = false), "sticker")
+        assertEquals("image/webp", sticker.mime)
+        assertEquals("Стикер-leaf.webp", sticker.name)
+        val gif = image.copy(name = "loop.gif", mime = "image/gif", optimizePhoto = false)
+        assertEquals(gif, nativeChatSelection(gif, "gif"))
+        assertEquals("application/octet-stream", nativeChatSelection(gif, "file").mime)
+        val pdf = image.copy(name = "notes.pdf", mime = "application/pdf", optimizePhoto = false)
+        assertEquals(pdf, nativeChatSelection(pdf, "file"))
     }
 
     @Test fun animatedHeadersAreNotFlattened() = runBlocking {

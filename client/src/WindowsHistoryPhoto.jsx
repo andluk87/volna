@@ -63,7 +63,19 @@ export default function WindowsHistoryPhoto({file,messageId,token,open}){
  const priorityRef=useRef(priority);priorityRef.current=priority;
  const promote=useRef(null);
  const mounted=useRef(null);
- useEffect(()=>observe(ref.current,setPriority),[]);
+ const inFlight=useRef(false);
+ useEffect(()=>{
+  let release;
+  const stop=observe(ref.current,next=>{
+   clearTimeout(release);
+   // A neighboring portrait can push an already requested tile just past
+   // the prefetch margin while its row settles. Do not restart the same
+   // transfer on a bounce. Pending timers and unmounts still cancel at once.
+   if(!next&&inFlight.current)release=setTimeout(()=>setPriority(0),250);
+   else setPriority(next);
+  });
+  return ()=>{clearTimeout(release);stop();};
+ },[]);
  useEffect(()=>{
   if(!active)return;
   const controller=new AbortController(),context={...file,messageId};
@@ -71,7 +83,7 @@ export default function WindowsHistoryPhoto({file,messageId,token,open}){
   setError('');
   const start=async()=>{
    try{
-    promote.current=null;
+    promote.current=null;inFlight.current=true;
     const blob=mediaPreviews.get(context,token)||await loadWindowsHistory(context,token,controller.signal,attempt?0:priorityRef.current,attempt>0);
     if(controller.signal.aborted)return;
     url=URL.createObjectURL(blob);
@@ -79,14 +91,15 @@ export default function WindowsHistoryPhoto({file,messageId,token,open}){
     if(cached)applySize(ref.current,...cached);
     mounted.current={url,blob,context,signal:controller.signal};setView({url,id:file.id,token});
    }catch(e){if(!controller.signal.aborted)setError(e.message||'Ошибка загрузки');}
+   finally{if(!controller.signal.aborted)inFlight.current=false;}
   };
   if(priorityRef.current===2&&!attempt&&!mediaPreviews.get(context,token)&&!mediaCache.get(context,token)){
-   timer=setTimeout(start,110);
+   timer=setTimeout(start,170);
    promote.current=()=>{clearTimeout(timer);start();};
   }
   else start();
   return ()=>{
-   promote.current=null;clearTimeout(timer);controller.abort();
+   promote.current=null;inFlight.current=false;clearTimeout(timer);controller.abort();
    if(url){URL.revokeObjectURL(url);mounted.current=null;setView(null);}
   };
  },[active,file.id,messageId,token,attempt]);

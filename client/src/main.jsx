@@ -27,6 +27,7 @@ import {API,request,events,messageId,uploadFile} from './api';
 import {clipboardFiles} from './clipboard-files.mjs';
 import {seedVoiceBlob} from './api';
 import {uploadWindowsAlbum} from './windows-album-upload.mjs';
+import {asChatFile,postChatAttachments} from './chat-attachment-mode.mjs';
 import {stageWindowsPhotos,confirmWindowsPhotos,watchWindowsMedia} from './windows-media-loader';
 import {Avatar,Icon} from './ui';
 import Attachment from './Attachment';
@@ -181,7 +182,7 @@ function App({demo=false}){
  useEffect(()=>{if(demo){setRestoring(false);return;}let live=true,timer;setRestoreError('');restoreSession().then(result=>{if(live){if(result){setToken(result.token);setMe(result.user);}setRestoring(false);}}).catch(()=>{if(live){setRestoreError('Не удалось восстановить подключение. Сохранённые аккаунты остаются на устройстве.');timer=setTimeout(()=>setRestoreAttempt(value=>value+1),3000);}});const online=()=>setRestoreAttempt(value=>value+1);window.addEventListener('online',online);return()=>{live=false;clearTimeout(timer);window.removeEventListener('online',online);};},[demo,restoreAttempt]);
  const accountUnread=useAccountNotifications(accounts,me?.id);
  const userRef=useRef(null);userRef.current=me?.id;
- useEffect(()=>windowsMedia&&token&&me?.id?watchWindowsMedia(token,me.id):undefined,[windowsMedia,token,me?.id]);
+ useEffect(()=>token&&me?.id?watchWindowsMedia(token,me.id):undefined,[token,me?.id]);
  const desktopNotifications=useDesktopNotificationSettings();
  useEffect(()=>{syncDesktopNotificationSettings()?.catch(()=>{});},[]);
  const [callOverlay,setCallOverlay]=useState(false);
@@ -574,13 +575,16 @@ function App({demo=false}){
        message.push(await request('/messages/'+row.id+'/forward',token,{chat_id:id,client_id:row.clientId}));
       }
      }else if(snapshot.edit)message=await request(`/messages/${snapshot.edit.id}/edit`,token,{text:snapshot.text,emoji_entities:payload.emoji_entities});
-     else message=await request(`/chats/${id}/${scheduled?'scheduled':attachments.length>1?'album':'messages'}`,token,payload);
+     else message=await postChatAttachments(attachments,payload,scheduled,(route,item)=>{
+      if(owner!==userRef.current)throw Error('Смена аккаунта');
+      return request(`/chats/${id}/${route}`,token,item);
+     });
      if(unstage&&owner===userRef.current)confirmWindowsPhotos(token,message);
     }catch(error){
      // Only an explicit expiry means the original upload was not consumed.
      // Network failures, moderation and access errors never trigger a reupload.
      if(attempt||error.code!=='UPLOAD_EXPIRED'||!files.length||!files.every(f=>f.raw))throw error;
-     for(const file of files)delete file.uploaded;
+     for(const file of files.slice(error.expiredFileIndex??0))delete file.uploaded;
      uploadControl.current=controller;
      continue;
     }finally{unstage?.();}
@@ -645,7 +649,7 @@ function App({demo=false}){
  }
  useEffect(()=>window.volnaDesktop?.onFormat?.(kind=>{if(document.querySelector('[role="dialog"]:not(.info-panel)')||!activeRef.current||!canSend)return;formatText(kind);}),[draft,active,canSend]);
  async function attach(file,id=activeRef.current,optimizePhoto=false){if(!file||!id||uploadControl.current||preparation.current?.chat===id)return;const owner=userRef.current;setError('');try{const prepared=optimizePhoto?await preparePhoto(file):file;if(prepared.size>maxFileBytes)throw Error('Максимальный размер файла — '+maxFileMiB+' МБ');if(owner!==userRef.current)return;changeDraft({file:{id:'local-'+messageId(),name:prepared.name,mime:prepared.type||'application/octet-stream',size:prepared.size,raw:prepared},files:[],edit:null},id);}catch(e){handleError(e);}}
- async function attachMany(input,optimizePhotos=false){
+ async function attachMany(input,optimizePhotos=false,asFiles=false){
   const files=Array.from(input||[]),id=activeRef.current;
   if(!files.length||!id||!canSend||busy||recording||uploadControl.current||draft.edit)return;
   if(draft.file){setError('Сначала отправьте или уберите текущее вложение');return;}
@@ -658,7 +662,7 @@ function App({demo=false}){
   }
   if(files.length>1&&files.some(f=>!f.type.match(/^(image|video)\//))){setError('Вместе можно отправить только фото и видео. Другие файлы прикрепляйте отдельно.');return;}
   const owner=userRef.current,job={chat:id};
-  const prepare=file=>optimizePhotos&&file.type.startsWith('image/')?preparePhoto(file):file;
+  const prepare=file=>asFiles?asChatFile(file):optimizePhotos&&file.type.startsWith('image/')?preparePhoto(file):file;
   setError('');
   try{
    let prepared=[];
@@ -844,7 +848,7 @@ function App({demo=false}){
   e.preventDefault();setDragging(false);
   if(!chat||!canSend||pinsOpen)return;
   const mode=dropMode(e);
-  attachMany(e.dataTransfer.files,mode==='photo'||mode==='default');
+  attachMany(e.dataTransfer.files,mode==='photo'||mode==='default',mode==='file'||mode==='original');
  }
  function quickReply(e){
   if(!desktop||!canSend||draft.edit||pinsOpen||forumAll||selectedIds.size||scheduledOpen||recording)return;
@@ -915,7 +919,7 @@ function App({demo=false}){
   <button type="button" className="icon-button" aria-label="Отменить подготовку фото" onClick={cancelPhotoPreparation}><Icon name="close"/></button>
  </div>}
  {pinsOpen?<button className="desktop-unpin-all" disabled={!pins.length||unpinBusy||(isCommunity&&!moderator)} onClick={()=>setUnpinAll(true)}>Открепить сообщения · {pins.length}</button>:canSend?<>{(draft.reply||draft.edit||draft.file||uploading)&&<div className="draft-context">{draft.reply&&<div><button className="reply-context-edit" aria-label="Изменить цитату" onClick={()=>editReply(draft.reply,active)}><strong>{draft.reply.quote?'Ответ на цитату ':'Ответ '}{draft.reply.sender_name}</strong><span>{draft.reply.quote?.text||draft.reply.text||draft.reply.attachment?.name||'Исходное сообщение'}</span></button><button aria-label="Отменить ответ" onClick={()=>changeDraft({reply:null})}>×</button></div>}{draft.edit&&<div><strong>Редактирование</strong><span>{draft.edit.text||'Подпись к файлу'}</span><button aria-label="Отменить редактирование" onClick={()=>changeDraft({edit:null})}>×</button></div>}{draft.file&&<div className="draft-files">{[draft.file,...(draft.files||[])].map(file=><div className="draft-file" key={file.id}>{file.raw?<LocalAttachment file={file}/>:<Attachment file={file} token={token}/>}<span>{file.name}</span><button disabled={uploading||busy} aria-label={'Убрать вложение '+file.name} onClick={()=>removeAttachment(file)}><Icon name="close"/></button></div>)}</div>}</div>}
-  {formatOpen&&<div className="format-toolbar" role="toolbar" aria-label="Форматирование сообщения">{formattingOptions.map(([kind,title,label])=><button type="button" key={kind} title={title} aria-label={title} onMouseDown={e=>e.preventDefault()} onClick={()=>formatText(kind)}>{label}</button>)}<small>Выделите текст или вставьте заготовку</small></div>}<form className="composer" onSubmit={send}><input hidden type="file" accept="audio/*" ref={musicInput} aria-label="Выбрать музыку" onChange={e=>{const file=e.target.files[0];if(file){if(!file.type.startsWith('audio/'))setError('Выберите аудиофайл');else attach(file);}e.target.value='';}}/><input hidden type="file" multiple accept="image/jpeg,image/png,image/webp,video/mp4,video/webm" ref={photoInput} aria-label="Выбрать фото" onChange={e=>{const selected=Array.from(e.target.files);const f=selected[0];if(selected.length>1||f?.type.startsWith('video/'))attachMany(selected,true);else if(f){if(f.size>maxFileBytes)setError('Максимальный размер фото — '+maxFileMiB+' МБ');else setPhoto({file:f,chat:active});}e.target.value='';}}/><div className="composer-surface">{!scheduledOpen&&chat?.kind==='direct'&&<BotCommandMenu key={me.id+':'+active} chatId={active} token={token} disabled={busy||uploading||recording} onCommand={sendBotCommand}/>}<ComposerEmojiButton key={active} expanded={emojiOpen} disabled={busy||recording} renderPicker={close=><EmojiPicker userId={me?.id} token={token} onPick={pickEmoji} onCustomPick={pickCustomEmoji} onExpression={sendExpression} onBackspace={eraseEmoji} onClose={close}/>} onPick={pickEmoji} onToggle={()=>{if(window.volnaDesktop){setEmojiDock(true);setInfoOpen(false);}setEmojiOpen(v=>!v);}}/><input hidden type="file" multiple ref={fileInput} aria-label="Выбрать файл" onChange={e=>{attachMany(e.target.files);e.target.value='';}}/>{recording?<RecordingBar stream={recorder.current?.stream} seconds={recordSeconds} onCancel={cancelRecording}/>:<EmojiEditor key={me.id+':'+active+':'+(draft.edit?.id||'new')} token={token} entities={draft.entities||[]} selection={selection} ref={composerInput} onSelect={e=>{selection.current=[e.target.selectionStart,e.target.selectionEnd];}} aria-label="Сообщение" placeholder={draft.edit?'Изменить сообщение…':window.volnaDesktop?'Сообщение…':'Сообщение'} value={draft.text} maxLength={4000} disabled={busy&&!!draft.edit} onChange={e=>{changeDraft({text:e.target.value,...(e.entities?{entities:e.entities}:{})});}} onCopy={copyDraft} onCut={copyDraft} onPaste={pasteDraft} onKeyDown={composerKey} spellCheck onContextMenu={e=>{selection.current=[e.currentTarget.selectionStart,e.currentTarget.selectionEnd];if(window.volnaDesktop?.onFormat)return;e.preventDefault();setEditorMenu({x:e.clientX,y:e.clientY});}}/>}<details className="app-menu attach-menu" key={'attachments:'+active}
+  {formatOpen&&<div className="format-toolbar" role="toolbar" aria-label="Форматирование сообщения">{formattingOptions.map(([kind,title,label])=><button type="button" key={kind} title={title} aria-label={title} onMouseDown={e=>e.preventDefault()} onClick={()=>formatText(kind)}>{label}</button>)}<small>Выделите текст или вставьте заготовку</small></div>}<form className="composer" onSubmit={send}><input hidden type="file" accept="audio/*" ref={musicInput} aria-label="Выбрать музыку" onChange={e=>{const file=e.target.files[0];if(file){if(!file.type.startsWith('audio/'))setError('Выберите аудиофайл');else attach(file);}e.target.value='';}}/><input hidden type="file" multiple accept="image/jpeg,image/png,image/webp,video/mp4,video/webm" ref={photoInput} aria-label="Выбрать фото" onChange={e=>{const selected=Array.from(e.target.files);const f=selected[0];if(selected.length>1||f?.type.startsWith('video/'))attachMany(selected,true);else if(f){if(f.size>maxFileBytes)setError('Максимальный размер фото — '+maxFileMiB+' МБ');else setPhoto({file:f,chat:active});}e.target.value='';}}/><div className="composer-surface">{!scheduledOpen&&chat?.kind==='direct'&&<BotCommandMenu key={me.id+':'+active} chatId={active} token={token} disabled={busy||uploading||recording} onCommand={sendBotCommand}/>}<ComposerEmojiButton key={active} expanded={emojiOpen} disabled={busy||recording} renderPicker={close=><EmojiPicker userId={me?.id} token={token} onPick={pickEmoji} onCustomPick={pickCustomEmoji} onExpression={sendExpression} onBackspace={eraseEmoji} onClose={close}/>} onPick={pickEmoji} onToggle={()=>{if(window.volnaDesktop){setEmojiDock(true);setInfoOpen(false);}setEmojiOpen(v=>!v);}}/><input hidden type="file" multiple ref={fileInput} aria-label="Выбрать файл" onChange={e=>{attachMany(e.target.files,false,true);e.target.value='';}}/>{recording?<RecordingBar stream={recorder.current?.stream} seconds={recordSeconds} onCancel={cancelRecording}/>:<EmojiEditor key={me.id+':'+active+':'+(draft.edit?.id||'new')} token={token} entities={draft.entities||[]} selection={selection} ref={composerInput} onSelect={e=>{selection.current=[e.target.selectionStart,e.target.selectionEnd];}} aria-label="Сообщение" placeholder={draft.edit?'Изменить сообщение…':window.volnaDesktop?'Сообщение…':'Сообщение'} value={draft.text} maxLength={4000} disabled={busy&&!!draft.edit} onChange={e=>{changeDraft({text:e.target.value,...(e.entities?{entities:e.entities}:{})});}} onCopy={copyDraft} onCut={copyDraft} onPaste={pasteDraft} onKeyDown={composerKey} spellCheck onContextMenu={e=>{selection.current=[e.currentTarget.selectionStart,e.currentTarget.selectionEnd];if(window.volnaDesktop?.onFormat)return;e.preventDefault();setEditorMenu({x:e.clientX,y:e.clientY});}}/>}<details className="app-menu attach-menu" key={'attachments:'+active}
  onPointerEnter={e=>{
   if(e.pointerType!=='mouse'||!matchMedia('(hover: hover) and (pointer: fine)').matches)return;
   clearTimeout(attachmentHover.current);
@@ -951,7 +955,7 @@ function App({demo=false}){
  {!demo&&token&&<NotificationStartup key={token} token={token} onConfigure={()=>setNotificationSettings(true)}/>}
  {notificationSettings&&<Notifications token={token} onClose={()=>setNotificationSettings(false)}/>}
  {!demo&&!window.volnaDesktop?.secondary&&<AccountCalls accounts={accounts.some(a=>a.user.id===me?.id)?accounts:[...accounts,{token,user:me}]} selected={me?.id} selectedRef={calls} onError={setError} onBeforeCall={cancelRecording}/>}
- {photo&&<PhotoEditor file={photo.file} onClose={()=>setPhoto(null)} onReady={file=>{attach(file,photo.chat);setPhoto(null);}}/>}
+ {photo&&<PhotoEditor file={photo.file} onClose={()=>setPhoto(null)} chatMode onReady={(file,asFile)=>{attach(asFile?asChatFile(file):file,photo.chat);setPhoto(null);}}/>}
  {profileId&&me&&<Profile key={profileId} id={profileId} me={me} token={token} revision={profileRevision} onClose={()=>setProfileId(null)} onSaved={user=>{setMe(user);refreshChats().catch(handleError);}}/>}
  {addingAccount&&<Dialog title="Добавить аккаунт" className={window.volnaDesktop?"desktop-add-account":""} onClose={()=>setAddingAccount(false)}><PhoneQrLogin onSession={acceptAddedSession} appearance={appearance} onAppearance={setAppearance}/></Dialog>}
  {historyAction&&<Dialog title={historyAction.action==='delete-chat'?'Удалить чат?':'Очистить историю?'} onClose={()=>{if(!busy)setHistoryAction(null);}}><p>Сообщения и записи звонков в этом чате исчезнут только у вас. История собеседников сохранится.{historyAction.action==='delete-chat'?' Чат появится снова при новом сообщении. Вы останетесь участником группы или канала.':''}</p><button disabled={busy} onClick={()=>setHistoryAction(null)}>Отмена</button><button className="danger" disabled={busy} onClick={async()=>{setBusy(true);try{await request(`/chats/${historyAction.chat.id}/${historyAction.action}`,token,{});if(activeRef.current===historyAction.chat.id){if(historyAction.action==='delete-chat')closeActive();else{setMessages([]);setPins([]);await refreshMessages();}}await refreshChats();setHistoryAction(null);window.dispatchEvent(new Event('volna-call-history-updated'));}catch(e){handleError(e);}finally{setBusy(false);}}}>{historyAction.action==='delete-chat'?'Удалить у меня':'Очистить у меня'}</button></Dialog>}

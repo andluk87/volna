@@ -405,34 +405,51 @@ class NativeApi(baseUrl: String, requestTimeoutSeconds:Long=0) {
         val rows = data.getJSONArray("items")
         return NativeMediaPage((0 until rows.length()).map { parseMessage(rows.getJSONObject(it).getJSONObject("message")) }, nullableText(data, "beforeCursor"), nullableText(data, "afterCursor"), data.optBoolean("hasMoreBefore"), data.optBoolean("hasMoreAfter"))
     }
-    internal suspend fun downloadMedia(token: String, message: VolnaMessage, destination: File): Unit = kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
+    // Only the explicit server header identifies a rendition. Older servers
+    // ignore the query flag and send the full original, which we can reuse.
+    internal suspend fun downloadMedia(token: String, message: VolnaMessage, destination: File, preview: Boolean = false): Boolean = kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
         val id = message.attachmentId ?: run { continuation.resumeWith(Result.failure(IllegalStateException("Нет вложения"))); return@suspendCancellableCoroutine }
         if (message.deleted || message.id <= 0 || !id.matches(Regex("[a-f0-9]{48}"))) {
             continuation.resumeWith(Result.failure(IllegalArgumentException("Некорректное вложение")))
             return@suspendCancellableCoroutine
         }
-        val call = transferHttp.newCall(Request.Builder().url(attachmentUrl(id) + "?message_id=${message.id}").header("Authorization", "Bearer $token").build())
+        val url = attachmentUrl(id) + "?message_id=${message.id}" + if (preview) "&preview=1" else ""
+        val call = transferHttp.newCall(Request.Builder().url(url).header("Authorization", "Bearer $token").build())
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : okhttp3.Callback {
             override fun onFailure(call: okhttp3.Call, e: java.io.IOException) { if (continuation.isActive) continuation.resumeWith(Result.failure(e)) }
             override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
                 val partial = File(destination.parentFile, java.util.UUID.randomUUID().toString() + ".part")
                 try {
+                    val rendition = response.header("X-Volna-Preview") == "1"
                     response.use {
                         if (!response.isSuccessful) throw NativeApiException(response.code, "Медиа недоступно (${response.code})")
+                        check(preview || !rendition) { "Оригинал фото недоступен" }
                         val body = response.body ?: error("Пустое вложение")
-                        require(body.contentLength() <= nativeAttachmentLimit) { "Вложение превышает $nativeAttachmentLimitMiB МБ" }
-                        val expected = message.attachmentSize
-                        require(expected <= nativeAttachmentLimit &&
+                        val limit = if (rendition) 5L * 1024 * 1024 else nativeAttachmentLimit
+                        require(body.contentLength() <= limit) { "Вложение превышает ${limit / (1024 * 1024)} МБ" }
+                        val expected = if (rendition) body.contentLength() else message.attachmentSize
+                        require(expected <= limit &&
                             (expected <= 0 || body.contentLength() < 0 || body.contentLength() == expected)) {
                             "Размер вложения не совпадает"
                         }
                         destination.parentFile?.mkdirs(); var size = 0L
-                        body.byteStream().use { input -> FileOutputStream(partial).use { output -> val buffer = ByteArray(32768); while (true) { if (!continuation.isActive) throw java.io.IOException("Загрузка отменена"); val n = input.read(buffer); if (n < 0) break; size += n; require(size <= nativeAttachmentLimit) { "Вложение превышает $nativeAttachmentLimitMiB МБ" }; output.write(buffer,0,n) }; output.fd.sync() } }
+                        body.byteStream().use { input -> FileOutputStream(partial).use { output ->
+                            val buffer = ByteArray(32768)
+                            while (true) {
+                                if (!continuation.isActive) throw java.io.IOException("Загрузка отменена")
+                                val n = input.read(buffer)
+                                if (n < 0) break
+                                size += n
+                                require(size <= limit) { "Вложение превышает ${limit / (1024 * 1024)} МБ" }
+                                output.write(buffer, 0, n)
+                            }
+                            if (!rendition) output.fd.sync()
+                        } }
                         check(size > 0 && (expected <= 0 || size == expected)) { "Вложение загружено не полностью" }
                         check(continuation.isActive && partial.renameTo(destination)) { "Не удалось сохранить вложение" }
                     }
-                    if (continuation.isActive) continuation.resumeWith(Result.success(Unit))
+                    if (continuation.isActive) continuation.resumeWith(Result.success(rendition))
                 } catch (e: Exception) { partial.delete(); if (continuation.isActive) continuation.resumeWith(Result.failure(e)) }
             }
         })

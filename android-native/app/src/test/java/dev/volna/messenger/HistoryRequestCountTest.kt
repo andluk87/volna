@@ -21,6 +21,72 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk=[35], application=Application::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class HistoryRequestCountTest {
+ @Test fun httpPreviewAndOriginalStaySeparateAndFullServerFallbackIsReused() {
+    val context = RuntimeEnvironment.getApplication()
+    NativeCredentials.initialize(context)
+    val token = "preview-roundtrip"
+    val id = "b".repeat(48)
+    val original = ByteArray(192 * 1024) { (it % 239).toByte() }
+    val thumbnail = ByteArray(4096) { (it % 191).toByte() }
+    val row = VolnaMessage(177L, 1L, "Test", "", "", false, "image.jpg", id, "image/jpeg",
+        attachmentSize = original.size.toLong(), chatId = 772L)
+    val requests = CopyOnWriteArrayList<String>()
+    val server = ServerSocket(0, 8, java.net.InetAddress.getByName("127.0.0.1"))
+    val api = NativeApi("http://127.0.0.1:${server.localPort}")
+    thread(isDaemon = true) {
+        try {
+            while (!server.isClosed) server.accept().use { socket ->
+                val input = socket.getInputStream().bufferedReader()
+                val path = input.readLine()?.substringAfter("GET ")?.substringBefore(" HTTP") ?: return@use
+                while (!input.readLine().isNullOrEmpty()) {}
+                requests.add(path)
+                val small = path.endsWith("message_id=177&preview=1")
+                val bytes = if (small) thumbnail else original
+                // 178 simulates an old server, 179 a wrongly tagged response on the original URL.
+                val header = if (small || path.endsWith("message_id=179")) "X-Volna-Preview: 1\r\n" else ""
+                socket.getOutputStream().apply {
+                    write(("HTTP/1.1 200 OK\r\n" + header + "Content-Type: image/jpeg\r\n" +
+                        "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n").toByteArray())
+                    write(bytes)
+                    flush()
+                }
+            }
+        } catch (_: java.io.IOException) { /* closed by the test */ }
+    }
+    try {
+        runBlocking {
+            withTimeout(15_000) {
+                val path = "/api/files/$id?message_id="
+                val preview = cachedNativePreview(context, token, row, api, prefetch = true)
+                Assert.assertArrayEquals(thumbnail, preview.readBytes())
+                Assert.assertFalse(nativeMediaFile(context, token, row).exists())
+                Assert.assertEquals(preview, cachedNativePreview(context, token, row, api))
+                Assert.assertEquals(listOf(path + "177&preview=1"), requests.toList())
+                val full = cachedNativeMedia(context, token, row, api)
+                Assert.assertNotEquals(preview, full)
+                Assert.assertArrayEquals(original, full.readBytes())
+                Assert.assertEquals(full, cachedNativePreview(context, token, row, api))
+                val legacy = row.copy(id = 178L)
+                val fallback = cachedNativePreview(context, token, legacy, api)
+                Assert.assertEquals(nativeMediaFile(context, token, legacy), fallback)
+                Assert.assertEquals(fallback, cachedNativeMedia(context, token, legacy, api))
+                val wrongHeader = row.copy(id = 179L)
+                Assert.assertTrue(runCatching { cachedNativeMedia(context, token, wrongHeader, api) }.isFailure)
+                Assert.assertFalse(nativeMediaFile(context, token, wrongHeader).exists())
+                val sent = row.copy(id = 180L)
+                seedNativeMedia(context, token, sent, full)
+                Assert.assertEquals(nativeMediaFile(context, token, sent), cachedNativePreview(context, token, sent, api))
+                val document = row.copy(id = 181L, attachmentMime = "application/octet-stream")
+                Assert.assertFalse(nativeHasPhotoPreview(document))
+                Assert.assertTrue(runCatching { cachedNativePreview(context, token, document, api) }.isFailure)
+                Assert.assertEquals(listOf("177&preview=1", "177", "178&preview=1", "179").map { path + it }, requests.toList())
+                evictNativeMedia(context, token, row.chatId)
+                Assert.assertFalse(preview.exists() || full.exists() || fallback.exists())
+            }
+        }
+    } finally { server.close() }
+ }
+
  @Test fun viewOpenAndReturnToPhoto() {
     val context=RuntimeEnvironment.getApplication()
     NativeCredentials.initialize(context)
@@ -49,7 +115,7 @@ class HistoryRequestCountTest {
     try {
       val work = CoroutineScope(Dispatchers.IO).async {
          suspend fun history(){
-            val local=cachedNativeMedia(context,"test",row,api)
+            val local=cachedNativePreview(context,"test",row,api)
             val req=nativeHistoryImageRequest(context,"test",row,local).newBuilder().allowHardware(false).build()
             val result=loader.execute(req)
             if(result is coil.request.ErrorResult)throw result.throwable

@@ -98,44 +98,66 @@ internal class NativeMediaTransfers(private val maxBytes: Long = 100L * 1024 * 1
         index.trim(maxBytes, file)
     }
 
-    private suspend fun retrieve(root: File, target: File, expected: Long, prefetch: Boolean, download: suspend (File) -> Unit): File {
+    private suspend fun retrieve(
+        root: File, target: File, expected: Long, prefetch: Boolean, preview: File?, download: suspend (File) -> Boolean
+    ): File {
         disk.withLock {
             currentCoroutineContext().ensureActive()
             if (valid(target, expected)) {
                 remember(root, target)
                 return target
             }
+            if (preview != null && valid(preview, 0)) {
+                remember(root, preview)
+                return preview
+            }
             // Scan before creating any temporary files, including those of concurrent jobs.
             indexes.getOrPut(root) { Index(root) }
         }
         suspend fun runTransfer() = active.withPermit {
-            val temp = File(target.parentFile, "${UUID.randomUUID()}.part")
+            val temp = File((preview ?: target).parentFile, "${UUID.randomUUID()}.part")
             try {
-                target.parentFile?.mkdirs()
-                download(temp)
+                temp.parentFile?.mkdirs()
+                val rendition = download(temp)
                 disk.withLock {
                     currentCoroutineContext().ensureActive()
-                    check(valid(temp, expected)) { "Вложение загружено не полностью" }
-                    check(temp.renameTo(target)) { "Не удалось сохранить вложение" }
-                    remember(root, target)
+                    val destination = if (rendition) requireNotNull(preview) else target
+                    check(valid(temp, if (rendition) 0L else expected)) { "Вложение загружено не полностью" }
+                    destination.parentFile?.mkdirs()
+                    check(temp.renameTo(destination)) { "Не удалось сохранить вложение" }
+                    remember(root, destination)
+                    destination
                 }
-                target
             } finally { temp.delete() }
         }
         return if (prefetch) background.withPermit { runTransfer() } else runTransfer()
     }
 
-    suspend fun load(root: File, target: File, expected: Long, prefetch: Boolean = false, download: suspend (File) -> Unit): File {
+    suspend fun load(root: File, target: File, expected: Long, prefetch: Boolean = false, download: suspend (File) -> Unit): File =
+        loadVariant(root, target, expected, prefetch, null) { download(it); false }
+
+    suspend fun loadPreview(root: File, target: File, expected: Long, prefetch: Boolean, download: suspend (File) -> Boolean): File {
+        // The extra directory is a sibling of the attachment ID. A user-provided
+        // filename cannot collide with it. Both variants share one eviction policy.
+        val attachment = requireNotNull(target.parentFile)
+        val preview = File(attachment.parentFile, ".preview-v1/${attachment.name}")
+        return loadVariant(root, target, expected, prefetch, preview, download)
+    }
+
+    private suspend fun loadVariant(
+        root: File, target: File, expected: Long, prefetch: Boolean, preview: File?, download: suspend (File) -> Boolean
+    ): File {
+        val key = preview ?: target
         val transfer = synchronized(transfers) {
-            transfers.getOrPut(target) {
-                Transfer(scope.async(start = CoroutineStart.LAZY) { retrieve(root, target, expected, prefetch, download) })
+            transfers.getOrPut(key) {
+                Transfer(scope.async(start = CoroutineStart.LAZY) { retrieve(root, target, expected, prefetch, preview, download) })
             }.also { it.readers++ }
         }
         try { return transfer.task.await() }
         finally {
             synchronized(transfers) {
                 if (--transfer.readers == 0) {
-                    transfers.remove(target, transfer)
+                    transfers.remove(key, transfer)
                     transfer.task.cancel()
                 }
             }
@@ -165,6 +187,27 @@ internal suspend fun cachedNativeMedia(context: Context, token: String, message:
         val target = nativeMediaFile(context, token, message)
         nativeTransfers.load(mediaRootOf(target), target, message.attachmentSize, prefetch) { api.downloadMedia(token, message, it) }
     }
+
+internal fun nativeHasPhotoPreview(message: VolnaMessage): Boolean =
+    message.expressionKind == null && message.attachmentSize in (192L * 1024)..(32L * 1024 * 1024) &&
+        when (message.attachmentMime) {
+            "image/jpeg", "image/jpg", "image/png", "image/webp" -> true
+            else -> false
+        }
+
+// This entry point is only for thumbnails. The viewer, save and share actions
+// always use cachedNativeMedia and will never see preview bytes as the original.
+internal suspend fun cachedNativePreview(context: Context, token: String, message: VolnaMessage, api: NativeApi, prefetch: Boolean = false): File {
+    require(message.attachmentMime?.startsWith("image/") == true) { "Вложение не является фото" }
+    if (!nativeHasPhotoPreview(message)) return cachedNativeMedia(context, token, message, api, prefetch)
+    return withContext(Dispatchers.IO) {
+        check(!message.deleted && message.id > 0) { "Вложение недоступно" }
+        val original = nativeMediaFile(context, token, message)
+        nativeTransfers.loadPreview(mediaRootOf(original), original, message.attachmentSize, prefetch) { temp ->
+            api.downloadMedia(token, message, temp, preview = true)
+        }
+    }
+}
 
 // The server has acknowledged the attachment. Copy its bytes from the durable outbox before
 // that entry is removed. A cache miss or low disk space must never turn success into a retry.

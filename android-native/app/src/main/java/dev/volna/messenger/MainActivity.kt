@@ -466,9 +466,7 @@ private fun VolnaNativeApp(authReturnUrl: String?, openChatId: Long?, openMessag
                 val kind = pickedKind
                 val files = withContext(Dispatchers.IO) {
                     selectedAttachments(context.contentResolver, uris, photos = kind == "gallery" || kind == "camera")
-                }.map { file ->
-                    if (kind == "sticker") file.copy(name = "Стикер-${file.name}", mime = "image/webp") else file
-                }
+                }.map { file -> nativeChatSelection(file, kind) }
                 if (me?.id != outboxAccount || selectedChat?.id != chatId) throw IllegalStateException("Чат изменился. Выберите вложения ещё раз.")
                 attachmentBatch = NativeAttachmentBatch(chatId, files, pickedCaption, pickedReply, pickedOnSent ?: {}, account = outboxAccount)
                 attachmentError = ""; attachmentStatus = ""
@@ -522,7 +520,7 @@ private fun VolnaNativeApp(authReturnUrl: String?, openChatId: Long?, openMessag
                     uploadProgress = uploadProgress.copy(committing = true)
                 }
                 transfer.upload(localFiles.indices.filterNot { it in batch.uploads })
-                val album = localFiles.size > 1 && localFiles.all { it.mime.startsWith("image/") || it.mime.startsWith("video/") }
+                val album = nativeCanSendAlbum(localFiles)
                 val created = if (album) {
                     nativeRetryExpiredUpload(refresh = { transfer.upload(localFiles.indices.toList()) }) {
                         committing()

@@ -23,14 +23,30 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import java.util.UUID
 
-internal data class NativeSelectedAttachment(val uri: Uri, val name: String, val mime: String, val optimizePhoto: Boolean = false, val size: Long = 0)
+internal data class NativeSelectedAttachment(val uri: Uri, val name: String, val mime: String, val optimizePhoto: Boolean = false, val size: Long = 0) {
+    // The MIME type is also the display mode stored by the server and in the
+    // outbox. Only an explicit file choice should suppress inline images.
+    fun imageAsFile(): NativeSelectedAttachment =
+        if (mime.startsWith("image/", ignoreCase = true)) copy(mime = "application/octet-stream", optimizePhoto = false)
+        else this
+}
+
+internal fun nativeChatSelection(file: NativeSelectedAttachment, kind: String): NativeSelectedAttachment = when (kind) {
+    "file" -> file.imageAsFile()
+    "sticker" -> file.copy(name = "Стикер-${file.name}", mime = "image/webp", optimizePhoto = false)
+    else -> file
+}
+
+internal fun nativeCanSendAlbum(files: List<NativeSelectedAttachment>): Boolean =
+    files.size in 2..10 && files.all { it.mime.startsWith("image/") || it.mime.startsWith("video/") }
+
 internal class NativeAttachmentBatch(val chatId: Long, files: List<NativeSelectedAttachment>, val initialCaption: String, val replyId: Long?, val onSent: () -> Unit,
     val clientId: String = UUID.randomUUID().toString().replace("-", ""), val voiceFile: java.io.File? = null, val account: Long = 0, val ownedDirectory: java.io.File? = null) {
     var files = files
         private set
     fun sendOriginals() {
         if (caption != null || uploads.isNotEmpty()) return
-        files = files.map { it.copy(optimizePhoto = false) }
+        files = files.map { it.imageAsFile() }
     }
     val uploads = mutableMapOf<Int, String>()
     var caption: String? = null
@@ -71,8 +87,13 @@ internal fun NativeAttachmentComposer(batch: NativeAttachmentBatch, busy: Boolea
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(batch.files, key = { it.uri.toString() }) { file ->
                     Box(Modifier.size(92.dp).clip(RoundedCornerShape(10.dp)).background(Input), contentAlignment = Alignment.Center) {
-                        if (file.mime.startsWith("image/")) AsyncImage(file.uri, "Предпросмотр фото", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                        else Icon(if (file.mime.startsWith("video/")) Icons.Outlined.PlayCircleOutline else Icons.Outlined.Description, file.name, tint = Accent)
+                        if (file.mime.startsWith("image/") && !asFile) AsyncImage(file.uri, "Предпросмотр фото", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                        else if (file.mime.startsWith("video/")) Icon(Icons.Outlined.PlayCircleOutline, file.name, tint = Accent)
+                        else Column(Modifier.padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(Icons.Outlined.Description, null, tint = Accent)
+                            NativeText(file.name, color = TextMain, fontSize = 11.sp, maxLines = 2,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        }
                     }
                 }
             }
@@ -80,7 +101,7 @@ internal fun NativeAttachmentComposer(batch: NativeAttachmentBatch, busy: Boolea
                 Row(Modifier.fillMaxWidth().toggleable(value = asFile, enabled = !busy, onValueChange = { asFile = it })
                     .padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(asFile, onCheckedChange = null, enabled = !busy)
-                    NativeText("Отправить без сжатия", Modifier.padding(start = 8.dp), color = TextMain, fontSize = 14.sp)
+                    NativeText("Отправить фото файлом без сжатия", Modifier.padding(start = 8.dp), color = TextMain, fontSize = 14.sp)
                 }
             }
             if (batch.voiceFile == null) NativeText("До $nativeAttachmentLimitMiB МБ на файл", color = Muted, fontSize = 12.sp)

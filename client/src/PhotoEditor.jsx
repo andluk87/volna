@@ -4,7 +4,7 @@ import {isAnimatedPhoto,preparePhoto,windowsPhotos} from './prepare-photo.mjs';
 import {WINDOWS_PHOTO_EDGE} from './windows-photo.mjs';
 import React,{useEffect,useState} from 'react';
 
-export default function PhotoEditor({file,onReady,onClose}){
+export default function PhotoEditor({file,onReady,onClose,chatMode=false}){
  const windows=windowsPhotos();
  const [url,setUrl]=useState(''),[compressed,setCompressed]=useState(true),[rotation,setRotation]=useState(0),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const [animated,setAnimated]=useState(false),[inspecting,setInspecting]=useState(windows);
@@ -29,7 +29,8 @@ export default function PhotoEditor({file,onReady,onClose}){
   try{
    if(!compressed){
     if(file.size>maxFileBytes)throw Error('Оригинал больше '+maxFileMiB+' МБ');
-    onReady(file);return;
+    if(chatMode&&!animated)onReady(file,true);else onReady(file);
+    return;
    }
    onReady(await preparePhoto(file,rotation));
   }catch(e){setError(e.message||'Фото не поддерживается. Можно отправить оригинал файлом.');}
@@ -37,6 +38,7 @@ export default function PhotoEditor({file,onReady,onClose}){
  }
  const angle=compressed?rotation:0;
  const description=animated?'Анимация отправится в исходном виде. Метаданные сохранятся.':
+  !compressed&&chatMode?'Оригинал отправится файлом. Получатель скачает его по нажатию.':
   !compressed?'Оригинал без изменений. Метаданные и качество сохраняются.':
   windows?'Исходные метаданные удаляются. Прозрачный фон сохраняется.':
   'JPEG без исходных метаданных. Прозрачность заменяется белым фоном.';

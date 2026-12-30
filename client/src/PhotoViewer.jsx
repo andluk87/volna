@@ -1,7 +1,7 @@
 import React,{useContext,useEffect,useRef,useState} from 'react';
 import {createPortal} from 'react-dom';
 import {Capacitor} from '@capacitor/core';
-import {fileBlob} from './api';
+import {loadWindowsHistory,loadWindowsMedia} from './windows-media-loader';
 import {Icon} from './ui';
 import {shareMedia} from './media';
 import {PhotoActionsContext} from './photo-actions';
@@ -16,7 +16,7 @@ import './photo-viewer.css';
 import './windows-photo-viewer.css';
 function MediaThumbnail({file,token,selected,onSelect}){
  const [url,setUrl]=useState('');
- useEffect(()=>{const c=new AbortController();let object;const cached=mediaCache.get(file,token);(cached?Promise.resolve(cached):fileBlob(file.id,token,c.signal,file.message?.id||file.messageId)).then(blob=>{if(!c.signal.aborted){mediaCache.put(file,token,blob);object=URL.createObjectURL(blob);setUrl(object);}}).catch(()=>{});return()=>{c.abort();if(object)URL.revokeObjectURL(object);};},[mediaKey(file),token]);
+ useEffect(()=>{const c=new AbortController();let object;loadWindowsHistory(file,token,c.signal,2).then(blob=>{if(!c.signal.aborted){object=URL.createObjectURL(blob);setUrl(object);}}).catch(()=>{});return()=>{c.abort();if(object)URL.revokeObjectURL(object);};},[mediaKey(file),token]);
  return <button className={selected?'selected':''} aria-label={'Открыть '+file.name} aria-pressed={selected} onClick={onSelect}>{url?<img src={url} alt=""/>:<span>Фото</span>}</button>;
 }
 export default function PhotoViewer({file,gallery=[],previewUrl='',rect,token,onClose}){
@@ -50,9 +50,9 @@ export default function PhotoViewer({file,gallery=[],previewUrl='',rect,token,on
    return;
   }
   let object;const c=new AbortController(),cached=mediaCache.get(current,token);setBlob(cached||null);setUrl(cached?(object=URL.createObjectURL(cached)):currentKey===mediaKey(file)?previewUrl:'');
-  if(!cached)fileBlob(current.id,token,c.signal,current.message?.id||current.messageId).then(data=>{if(c.signal.aborted)return;mediaCache.put(current,token,data);object=URL.createObjectURL(data);setBlob(data);setUrl(object);}).catch(e=>{if(e.name!=='AbortError'){if([401,403,404].includes(e.status)){mediaCache.clear(token);repository.remove(current.message?.id||current.messageId);}setError(e.message);}});
+  if(!cached)loadWindowsMedia(current,token,c.signal,0).then(data=>{if(c.signal.aborted)return;object=URL.createObjectURL(data);setBlob(data);setUrl(object);}).catch(e=>{if(e.name!=='AbortError'){if([401,403,404].includes(e.status)){mediaCache.clear(token);repository.remove(current.message?.id||current.messageId);}setError(e.message);}});
   return()=>{c.abort();if(object)URL.revokeObjectURL(object);};},[currentKey,token,attempt,available]);
- useEffect(()=>{if(desktop||!available)return;const controller=new AbortController();const neighbors=list.slice(Math.max(0,index-2),index+3).filter(f=>f.mime.startsWith('image/')&&f.size<=8*1024*1024&&mediaKey(f)!==currentKey&&!mediaCache.get(f,token));Promise.allSettled(neighbors.map(async f=>{const data=await fileBlob(f.id,token,controller.signal,f.message?.id||f.messageId);if(!controller.signal.aborted)mediaCache.put(f,token,data);}));return()=>controller.abort();},[currentKey,list.length,token,available]);
+ useEffect(()=>{if(desktop||!available)return;const controller=new AbortController();const neighbors=list.slice(Math.max(0,index-2),index+3).filter(f=>f.mime.startsWith('image/')&&f.size<=8*1024*1024&&mediaKey(f)!==currentKey&&!mediaCache.get(f,token));Promise.allSettled(neighbors.map(f=>loadWindowsHistory(f,token,controller.signal,3)));return()=>controller.abort();},[currentKey,list.length,token,available]);
  useEffect(()=>{if(!available)mediaCache.clear(token);},[available,token]);
  useEffect(()=>{if(desktop)return;const picture=root.current?.querySelector('.media-transform img');if(!picture||!rect||matchMedia('(prefers-reduced-motion: reduce)').matches)return;let animation;const animate=()=>{const target=picture.getBoundingClientRect();if(target.width&&rect.width)animation=picture.animate([{transform:`translate(${rect.x+rect.width/2-target.x-target.width/2}px,${rect.y+rect.height/2-target.y-target.height/2}px) scale(${rect.width/target.width},${rect.height/target.height})`,opacity:.5},{transform:'none',opacity:1}],{duration:220,easing:'ease-out'});};if(picture.complete)animate();else picture.addEventListener('load',animate,{once:true});return()=>{picture.removeEventListener('load',animate);animation?.cancel();};},[]);
  useEffect(()=>{const before=document.activeElement;close.current?.focus();return()=>{before?.isConnected&&before.focus();for(const edit of editRef.current.values())URL.revokeObjectURL(edit.url);};},[]);

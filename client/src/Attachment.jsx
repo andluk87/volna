@@ -1,5 +1,5 @@
 import WindowsHistoryPhoto from './WindowsHistoryPhoto';
-import {loadWindowsMedia} from './windows-media-loader';
+import {loadWindowsHistory,loadWindowsMedia} from './windows-media-loader';
 import {MusicBubble} from './MusicPlayer';
 import {uploadSize} from './upload-transport.mjs';
 import './uploads.css';
@@ -33,21 +33,27 @@ export default function Attachment({file,token,gallery=[],messageId=null,express
  const [url,setUrl]=useState(''),[error,setError]=useState(''),[attempt,setAttempt]=useState(0),[loading,setLoading]=useState(false),[preview,setPreview]=useState(false),[sharing,setSharing]=useState(false);
  const photo=file.mime.startsWith('image/'),audio=file.mime.startsWith('audio/'),voice=audio&&file.name.startsWith('Голосовое-');
  const expression=expressionKind==='sticker'||expressionKind==='gif';
+ // Use the same message-scoped preview queue as desktop. Documents (including
+ // .jpg sent as a file) must stay idle until the user asks for their bytes.
+ const chatPhoto=photo&&!!messageId&&!expression;
  const auto=(photo||voice||expression)&&file.size<=(expression?10:5)*1024*1024;
  useEffect(()=>{
   if(historyPhoto||!(auto&&visible||attempt))return;
   let object;
   const controller=new AbortController(),signal=controller.signal;
   setLoading(true);setError('');setUrl('');
-  const request=windows&&voice?loadWindowsMedia({...file,messageId},token,signal,attempt?0:1):fileBlob(file.id,token,signal);
+  const request=chatPhoto
+   ? loadWindowsHistory({...file,messageId},token,signal,attempt?0:1,attempt>0)
+   : windows&&voice ? loadWindowsMedia({...file,messageId},token,signal,attempt?0:1)
+   : fileBlob(file.id,token,signal,expression?null:messageId);
   request.then(blob=>{
    if(signal.aborted)return;
-   if(messageId&&!expression&&(photo||file.mime.startsWith('video/')))mediaCache.put({...file,messageId},token,blob);
+   if(messageId&&!expression&&file.mime.startsWith('video/'))mediaCache.put({...file,messageId},token,blob);
    if(windows&&voice)voiceBytes.current=blob;
    object=URL.createObjectURL(blob);setUrl(object);
   }).catch(e=>{if(!signal.aborted)setError(e.message);}).finally(()=>{if(!signal.aborted)setLoading(false);});
   return()=>{controller.abort();voiceBytes.current=null;if(object)URL.revokeObjectURL(object);};
- },[file.id,token,attempt,auto,!!(visible||attempt),messageId,historyPhoto,windows,voice]);
+ },[file.id,token,attempt,auto,!!(visible||attempt),messageId,historyPhoto,windows,voice,chatPhoto,expression]);
  function openMedia(previewUrl=url){const fileContext={...file,messageId:expression?null:messageId,viewerStandalone:expression};if(photoActions?.open)photoActions.open(fileContext,expression?[]:gallery,typeof previewUrl==='string'?previewUrl:url,root.current?.getBoundingClientRect().toJSON());else setPreview(true);}
  async function share(){setSharing(true);try{await shareMedia(url,file);}catch(e){setError(e.message||'Не удалось открыть файл');}finally{setSharing(false);}}
  const download=url&&(Capacitor.isNativePlatform()?<button disabled={sharing} onClick={share}>{sharing?'Подготовка…':'Сохранить'}</button>:<a href={url} download={file.name}>Скачать</a>);

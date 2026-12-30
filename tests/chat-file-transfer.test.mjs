@@ -40,11 +40,12 @@ async function fixture(t,proxy=false){
   }
   const headers=user=>({Authorization:'Bearer '+user.token});
   const send=async(path,data)=>{const res=await fetch(base+path,{method:'POST',headers:{...headers(sender),'Content-Type':'application/json'},body:JSON.stringify(data)});assert.ok(res.ok,'failed '+path+' '+res.status);return res.json();};
-  const upload=(body,mime='application/octet-stream')=>fetch(base+'/uploads',{method:'POST',headers:{...headers(sender),'Content-Type':mime,'X-File-Name':'chat.bin'},body,duplex:'half'});
+  const upload=(body,mime='application/octet-stream',name='chat.bin')=>fetch(base+'/uploads',{method:'POST',headers:{...headers(sender),'Content-Type':mime,'X-File-Name':encodeURIComponent(name)},body,duplex:'half'});
   const chat=await send('/chats',{user_id:peer.user.id});
   const post=async file=>send('/chats/'+chat.id+'/messages',{text:'',attachment_id:file.id,client_id:randomUUID()});
   const get=(file,id,preview=false)=>fetch(base+'/files/'+file.id+'?message_id='+id+(preview?'&preview=1':''),{headers:headers(peer)});
-  return {app,uploads,upload,post,get,send};
+  const gallery=async type=>(await fetch(base+'/chats/'+chat.id+'/media?type='+type,{headers:headers(peer)})).json();
+  return {app,uploads,upload,post,get,send,gallery};
 }
 
 test('migrate the old ceiling once, preserving stricter upload limits and quotas',()=>{
@@ -123,14 +124,14 @@ test('preview respects message ACL, keeps orientation and never replaces an orig
   const hasPillow=spawnSync('python3',['-I','-c','from PIL import Image']).status===0;
   if(!hasPillow && process.env.VOLNA_TEST_NGINX!=='1'){t.skip('server container supplies python3-pil');return;}
   assert.ok(hasPillow);
-  const {upload,get,post,send}=await fixture(t);
+  const {upload,get,post,send,gallery}=await fixture(t);
   const source=execFileSync('python3',['-I','-c',`import sys
 from PIL import Image
 im=Image.effect_noise((2560,1600),55).convert('RGB')
 exif=im.getexif()
 exif[274]=6
 im.save(sys.stdout.buffer,format='JPEG',quality=90,exif=exif)`],{maxBuffer:10*MiB});
-  const file=await (await upload(source,'image/jpeg')).json();
+  const file=await (await upload(source,'image/jpeg','камера.jpg')).json();
   const message=await post(file);
   const response=await get(file,message.id,true);
   assert.equal(response.status,200);
@@ -141,6 +142,18 @@ im.save(sys.stdout.buffer,format='JPEG',quality=90,exif=exif)`],{maxBuffer:10*Mi
   const size=execFileSync('python3',['-I','-c','import sys;from PIL import Image;print(Image.open(sys.stdin.buffer).size)'],{input:preview,encoding:'utf8'});
   assert.equal(size.trim(),'(600, 960)');
   console.log('Photo bytes: original',source.length,'preview',preview.length);
+  // Identical JPEG bytes and extension, but the sender explicitly chose File.
+  const document=await (await upload(source,'application/octet-stream','камера.jpg')).json();
+  const card=await post(document);
+  assert.equal(card.attachment.mime,'application/octet-stream');
+  assert.equal(card.attachment.name,'камера.jpg');
+  assert.equal(card.attachment.size,source.length);
+  assert.deepEqual((await gallery('files')).map(row=>row.id),[card.id]);
+  assert.deepEqual((await gallery('media')).map(row=>row.id),[message.id]);
+  const download=await get(document,card.id,true);
+  assert.equal(download.headers.has('x-volna-preview'),false);
+  assert.equal(download.headers.get('content-type'),'application/octet-stream');
+  assert.deepEqual(Buffer.from(await download.arrayBuffer()),source);
   const original=await get(file,message.id);
   assert.equal(original.headers.has('x-volna-preview'),false);
   assert.deepEqual(Buffer.from(await original.arrayBuffer()),source);

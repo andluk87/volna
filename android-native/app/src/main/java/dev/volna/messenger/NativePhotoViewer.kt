@@ -156,7 +156,7 @@ internal fun NativePhotoViewer(initial: VolnaMessage, gallery: List<VolnaMessage
         if (!unmetered) return@LaunchedEffect
         for (neighbor in neighbors) {
             try {
-                val local = cachedNativeMedia(context, token, neighbor, api, prefetch = true)
+                val local = cachedNativePreview(context, token, neighbor, api, prefetch = true)
                 context.imageLoader.execute(nativeHistoryImageRequest(context, token, neighbor, local))
             } catch (cancelled: CancellationException) {
                 throw cancelled
