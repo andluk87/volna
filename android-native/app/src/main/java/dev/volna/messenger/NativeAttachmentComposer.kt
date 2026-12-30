@@ -3,16 +3,12 @@ package dev.volna.messenger
 import android.content.ContentResolver
 import android.net.Uri
 import android.provider.OpenableColumns
-import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.PlayCircleOutline
@@ -20,7 +16,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -54,6 +49,16 @@ internal class NativeAttachmentBatch(val chatId: Long, files: List<NativeSelecte
     val clientId: String = UUID.randomUUID().toString().replace("-", ""), val voiceFile: java.io.File? = null, val account: Long = 0, val ownedDirectory: java.io.File? = null) {
     var files = files
         private set
+    var silent: Boolean = false
+    var quote: NativeReplyQuote? = null
+
+    // Resolve picker indices before assigning upload IDs. Once pending, both
+    // order and contents must stay identical across retries and restarts.
+    fun select(indices: List<Int>) {
+        check(caption == null && uploads.isEmpty() && voiceFile == null)
+        require(indices.size in 1..10 && indices.distinct().size == indices.size && indices.all { it in files.indices })
+        files = indices.map(files::get)
+    }
     var mediaSpoiler: Boolean = false
         set(value) {
             require(!value || nativeCanSpoil(files))
@@ -97,23 +102,33 @@ internal fun NativeAttachmentComposer(batch: NativeAttachmentBatch, busy: Boolea
     var caption by rememberSaveable(batch.clientId) { mutableStateOf(batch.caption ?: batch.initialCaption) }
     var asFile by rememberSaveable(batch.clientId) { mutableStateOf(false) }
     var hide by rememberSaveable(batch.clientId) { mutableStateOf(batch.mediaSpoiler) }
-    val canSpoil = !asFile && nativeCanSpoil(batch.files)
+    var silent by rememberSaveable(batch.clientId) { mutableStateOf(batch.silent) }
+    var order by rememberSaveable(batch.clientId) { mutableStateOf(batch.files.indices.toList().toIntArray()) }
+    val editable = !busy && batch.caption == null && batch.voiceFile == null && batch.uploads.isEmpty()
+    val previews = if (batch.caption == null) order.map(batch.files::get) else batch.files
+    val canChoose = batch.caption == null && previews.any { it.optimizePhoto }
+    val originals = canChoose && asFile
+    val canSpoil = !originals && nativeCanSpoil(previews)
     val covered = canSpoil && hide
-    val canChoose = batch.caption == null && batch.files.any { it.optimizePhoto }
-    AlertDialog(onDismissRequest = { if (!busy) onDismiss() }, title = { NativeText(if (batch.voiceFile != null) "Голосовое не отправлено" else if (batch.files.size == 1) "Отправить вложение" else "Отправить ${batch.files.size} вложений") }, text = {
+    AlertDialog(onDismissRequest = { if (!busy) onDismiss() }, title = { NativeText(if (batch.voiceFile != null) "Голосовое не отправлено" else if (previews.size == 1) "Отправить вложение" else "Отправить ${previews.size} вложений") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             if (batch.voiceFile != null) NativeText("Запись сохранена на устройстве. Повторите отправку, когда появится сеть.", color = Muted, fontSize = 13.sp)
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(batch.files, key = { it.uri.toString() }) { file ->
-                    Box(Modifier.size(92.dp).clip(RoundedCornerShape(10.dp)).background(Input), contentAlignment = Alignment.Center) {
-                        if (covered) Icon(Icons.Outlined.VisibilityOff, "Медиа под спойлером", tint = Accent)
-                        else if (file.mime.startsWith("image/") && !asFile) AsyncImage(file.uri, "Предпросмотр фото", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                        else if (file.mime.startsWith("video/")) Icon(Icons.Outlined.PlayCircleOutline, file.name, tint = Accent)
-                        else Column(Modifier.padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(Icons.Outlined.Description, null, tint = Accent)
-                            NativeText(file.name, color = TextMain, fontSize = 11.sp, maxLines = 2,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                        }
+            NativeAlbumGrid(
+                names = previews.map { it.name },
+                enabled = editable,
+                onMove = { from, to -> order = nativeMoveAlbumItem(order.toList(), from, to).toIntArray() },
+                onRemove = { at -> order = order.filterIndexed { index, _ -> index != at }.toIntArray() }
+            ) { index ->
+                val file = previews[index]
+                when {
+                    covered -> Icon(Icons.Outlined.VisibilityOff, "Медиа под спойлером", tint = Accent)
+                    file.mime.startsWith("image/") && !originals ->
+                        AsyncImage(file.uri, "Предпросмотр фото", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    file.mime.startsWith("video/") -> Icon(Icons.Outlined.PlayCircleOutline, file.name, tint = Accent)
+                    else -> Column(Modifier.padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Outlined.Description, null, tint = Accent)
+                        NativeText(file.name, color = TextMain, fontSize = 11.sp, maxLines = 2,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -125,13 +140,19 @@ internal fun NativeAttachmentComposer(batch: NativeAttachmentBatch, busy: Boolea
                 }
             }
             if (canSpoil) {
-                val editable = !busy && batch.caption == null
                 Row(Modifier.fillMaxWidth().toggleable(value = hide, enabled = editable, onValueChange = { hide = it })
                     .padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(hide, onCheckedChange = null, enabled = editable)
                     NativeText("Скрыть под спойлером", Modifier.padding(start = 8.dp), color = TextMain, fontSize = 14.sp)
                 }
                 if (hide) NativeText("В старых версиях приложения медиа может быть видно сразу.", color = Muted, fontSize = 12.sp)
+            }
+            if (batch.voiceFile == null) {
+                Row(Modifier.fillMaxWidth().toggleable(value = silent, enabled = editable, onValueChange = { silent = it })
+                    .padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(silent, onCheckedChange = null, enabled = editable)
+                    NativeText("Отправить без звука", Modifier.padding(start = 8.dp), color = TextMain, fontSize = 14.sp)
+                }
             }
             if (batch.voiceFile == null) NativeText("До $nativeAttachmentLimitMiB МБ на файл", color = Muted, fontSize = 12.sp)
             if (batch.voiceFile == null) NativeOutlinedTextField(caption, { caption = it.take(4000) }, label = { NativeText("Подпись (необязательно)") }, maxLines = 4,
@@ -140,8 +161,13 @@ internal fun NativeAttachmentComposer(batch: NativeAttachmentBatch, busy: Boolea
             if (error.isNotBlank()) NativeText(error, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
         }
     }, confirmButton = { TextButton(enabled = !busy, onClick = { 
-        if (canChoose && asFile) batch.sendOriginals()
-        if (batch.caption == null) batch.mediaSpoiler = covered
+        if (editable) {
+            batch.select(order.toList())
+            order = IntArray(batch.files.size) { it }
+            if (originals) batch.sendOriginals()
+            batch.mediaSpoiler = covered
+            batch.silent = silent
+        }
         onSend(caption.trim())
      }) { if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else NativeText(if (error.isBlank()) "Отправить" else "Повторить") } },
         dismissButton = { TextButton(onClick = onDismiss, enabled = !busy) { NativeText("Отмена") } })

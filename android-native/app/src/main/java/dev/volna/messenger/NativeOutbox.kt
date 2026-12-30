@@ -26,16 +26,19 @@ internal data class NativePendingMessage(
     val expression: String? = null,
     val clientId: String = UUID.randomUUID().toString(),
     val created: Long = System.currentTimeMillis(),
-    val source: Long? = null
+    val source: Long? = null,
+    val silent: Boolean = false, val effect: String? = null, val quote: NativeReplyQuote? = null
 ) {
     fun json(): JSONObject = JSONObject()
         .put("account", account).put("chat", chat).put("text", text).put("reply", reply)
         .put("entities", JSONArray(entities.map { it.json() })).put("expression", expression)
         .put("client", clientId).put("created", created).put("source", source)
+        .put("silent", silent).put("effect", effect).put("quote", quote?.json())
 
     fun send(api: NativeApi, session: String): VolnaMessage {
         val result = if (source != null) api.forward(session, source, chat, clientId) else
-            api.send(session, chat, text, reply, clientId = clientId, emojiEntities = entities, expressionId = expression)
+            api.send(session, chat, text, reply, clientId = clientId, emojiEntities = entities, expressionId = expression,
+                silent = silent, effect = effect, quote = quote)
         check(result.id > 0 && result.senderId == account && result.chatId == chat) { "Сервер не подтвердил отправку сообщения" }
         return result
     }
@@ -51,7 +54,9 @@ internal data class NativePendingMessage(
                 row.optLong("reply").takeIf { it > 0 },
                 (0 until spans.length()).map { NativeEmojiEntity.parse(spans.getJSONObject(it)) },
                 if (row.isNull("expression")) null else row.getString("expression"),
-                row.getString("client"), row.getLong("created"), row.optLong("source").takeIf { it > 0 }
+                row.getString("client"), row.getLong("created"), row.optLong("source").takeIf { it > 0 },
+                row.optBoolean("silent"), row.optString("effect").takeIf { it in nativeSendEffects },
+                NativeReplyQuote.parse(row.optJSONObject("quote"))
             )
         }
     }

@@ -60,7 +60,8 @@ data class VolnaMessage(
     val attachmentSize: Long = 0, val albumId: String? = null, val chatId: Long = 0,
     val expressionKind: String? = null, val expressionId: String? = null,
     val emojiEntities: List<NativeEmojiEntity> = emptyList(), val topicName: String = "", val clientId: String? = null,
-    val mediaSpoiler: Boolean = false, val albumOrder: Int? = null
+    val mediaSpoiler: Boolean = false, val albumOrder: Int? = null,
+    val interactiveJson: String? = null, val effect: String? = null, val silent: Boolean = false, val revision: Long = -1
 )
 data class VolnaSession(val token: String, val user: VolnaUser, val refreshToken: String = "")
 internal class NativeApiException(val status: Int, message: String, val errorCode: String = "", val retryAt: Long = 0, val serverTime: Long = 0) : IllegalStateException(message)
@@ -260,8 +261,8 @@ class NativeApi(baseUrl: String, requestTimeoutSeconds:Long=0) {
         }
     }
 
-    fun searchMessages(token: String, chatId: Long, query: String): List<VolnaMessage> =
-        messageList(token, "/chats/$chatId/search?q=" + java.net.URLEncoder.encode(query, "UTF-8"))
+    fun searchMessages(token: String, chatId: Long, query: String, before: Long? = null, saved: Boolean = false): List<VolnaMessage> =
+        messageList(token, "/chats/$chatId/search?" + nativeSearchParams(query, before, saved))
 
     fun pinnedMessages(token: String, chatId: Long): List<VolnaMessage> = messageList(token, "/chats/$chatId/pins")
     fun searchAllMessages(token: String, query: String): List<VolnaMessage> = messageList(token, "/search/messages?q=" + java.net.URLEncoder.encode(query, "UTF-8"))
@@ -278,10 +279,14 @@ class NativeApi(baseUrl: String, requestTimeoutSeconds:Long=0) {
         }
     }
 
-    fun send(token: String, chatId: Long, text: String, replyTo: Long? = null, attachmentId: String? = null, clientId: String = UUID.randomUUID().toString().replace("-", ""), emojiEntities: List<NativeEmojiEntity> = emptyList(), expressionId: String? = null, mediaSpoiler: Boolean = false): VolnaMessage {
+    fun send(token: String, chatId: Long, text: String, replyTo: Long? = null, attachmentId: String? = null, clientId: String = UUID.randomUUID().toString().replace("-", ""), emojiEntities: List<NativeEmojiEntity> = emptyList(), expressionId: String? = null, mediaSpoiler: Boolean = false,
+        silent: Boolean = false, effect: String? = null, quote: NativeReplyQuote? = null): VolnaMessage {
         val body = JSONObject().put("text", text).put("client_id", clientId)
         if (mediaSpoiler) body.put("media_spoiler", true)
+        if (silent) body.put("silent", true)
         if (replyTo != null) body.put("reply_to", replyTo)
+        if (effect != null) body.put("effect", effect)
+        if (replyTo != null && quote != null) body.put("reply_quote", quote.json())
         if (attachmentId != null) body.put("attachment_id", attachmentId)
         if (expressionId != null) body.put("expression_id", expressionId)
         if (emojiEntities.isNotEmpty()) body.put("emoji_entities", JSONArray(emojiEntities.map { it.json() }))
@@ -290,11 +295,13 @@ class NativeApi(baseUrl: String, requestTimeoutSeconds:Long=0) {
         return parseMessage(result)
     }
 
-    fun sendAlbum(token: String, chatId: Long, attachmentIds: List<String>, text: String, replyTo: Long?, clientId: String, mediaSpoiler: Boolean = false): List<VolnaMessage> {
+    fun sendAlbum(token: String, chatId: Long, attachmentIds: List<String>, text: String, replyTo: Long?, clientId: String, mediaSpoiler: Boolean = false, silent: Boolean = false, quote: NativeReplyQuote? = null): List<VolnaMessage> {
         require(attachmentIds.size in 2..10) { "Альбом: от 2 до 10 фото или видео" }
         val body = JSONObject().put("attachment_ids", JSONArray(attachmentIds)).put("text", text).put("client_id", clientId)
         if (mediaSpoiler) body.put("media_spoiler", true)
+        if (silent) body.put("silent", true)
         if (replyTo != null) body.put("reply_to", replyTo)
+        if (replyTo != null && quote != null) body.put("reply_quote", quote.json())
         val request = Request.Builder().url("$base/api/chats/$chatId/album").header("Authorization", "Bearer $token")
             .header("Accept", "application/json").post(body.toString().toRequestBody(jsonType)).build()
         http.newCall(request).execute().use { response ->
@@ -305,10 +312,83 @@ class NativeApi(baseUrl: String, requestTimeoutSeconds:Long=0) {
         }
     }
 
+    internal fun sendInteractive(token: String, chatId: Long, body: JSONObject): VolnaMessage =
+        parseMessage(call("/chats/$chatId/messages", "POST", token, body))
+
+    internal fun updateInteractive(token: String, id: Long, action: String, value: String): VolnaMessage {
+        require(action == "vote" || action == "check")
+        return parseMessage(call("/messages/$id/$action", "POST", token, JSONObject(value)))
+    }
+
+    internal fun cloudDraft(token: String, chat: Long): JSONObject = call("/chats/$chat/draft", token = token)
+    internal fun saveCloudDraft(token: String, chat: Long, version: Long, text: String, entities: List<NativeEmojiEntity>): JSONObject =
+        call("/chats/$chat/draft", "POST", token, JSONObject().put("version", version).put("text", text)
+            .put("emoji_entities", JSONArray(entities.map {
+                JSONObject().put("id", it.id).put("start", it.start).put("length", it.length)
+            })))
+
+    internal fun scheduled(token: String, chat: Long): JSONArray = arrayCall("/chats/$chat/scheduled", token)
+
+    internal fun schedule(token: String, chat: Long, data: JSONObject) {
+        call("/chats/$chat/scheduled", "POST", token, data)
+    }
+
+    internal fun scheduledAction(token: String, id: Long, action: String, data: JSONObject? = null) {
+        when (action) {
+            "send" -> call("/scheduled/$id/send", "POST", token)
+            "edit" -> call("/scheduled/$id", "PATCH", token, data)
+            "cancel" -> call("/scheduled/$id", "DELETE", token)
+            else -> error("Неизвестное действие")
+        }
+    }
+
+    internal fun reorderAlbum(token: String, id: Long, ids: List<Long>): List<VolnaMessage> {
+        val rows = arrayCall("/messages/$id/album-order", token, JSONObject().put("message_ids", JSONArray(ids)))
+        return (0 until rows.length()).map { parseMessage(rows.getJSONObject(it)) }
+    }
+
+    internal fun calendar(token: String, chat: Long, month: String, offset: Int) =
+        call("/chats/$chat/calendar?month=$month&tz=$offset", token = token).getJSONArray("days")
+
+    internal fun calendarPage(token: String, chat: Long, date: String, offset: Int): Pair<Long, List<VolnaMessage>> {
+        val data = call("/chats/$chat/calendar?date=$date&tz=$offset", token = token)
+        val rows = data.getJSONArray("messages")
+        return data.optLong("anchor_id") to (0 until rows.length()).map { parseMessage(rows.getJSONObject(it)) }
+    }
+
+    internal fun searchTags(token: String, chat: Long): List<Pair<String, Int>> {
+        val rows = call("/chats/$chat/search?tags=1", token = token).getJSONArray("tags")
+        return (0 until rows.length()).map { i ->
+            val item = rows.getJSONObject(i)
+            item.getString("emoji") to item.getInt("total")
+        }
+    }
+
     internal fun stories(token: String): List<NativeStory> = parseNativeStories(arrayCall("/stories", token))
     internal fun publishStory(token: String, data: JSONObject): Long = call("/stories", "POST", token, data).getLong("id")
     internal fun seeStory(token: String, id: Long) { call("/stories/$id/seen", "POST", token) }
     internal fun deleteStory(token: String, id: Long) { call("/stories/$id/delete", "POST", token) }
+
+    internal fun changedMessages(token: String, chat: Long, records: List<VolnaMessage>): Pair<List<VolnaMessage>, Set<Long>> {
+        val versions = records.filter { it.chatId == chat && it.id > 0 }.distinctBy { it.id }.sortedBy { it.id }.takeLast(1000)
+        val updates = mutableListOf<VolnaMessage>()
+        val removed = mutableSetOf<Long>()
+        var cursor = 0
+        while (cursor < versions.size) {
+            val pairs = JSONArray()
+            for (i in cursor until versions.size) pairs.put(JSONArray().put(versions[i].id).put(versions[i].revision))
+            val response = call("/chats/$chat/changes", "POST", token, JSONObject().put("versions", pairs))
+            val rows = response.getJSONArray("updates")
+            val missing = response.getJSONArray("removed")
+            for (i in 0 until missing.length()) removed.add(missing.getLong(i))
+            for (i in 0 until rows.length()) updates.add(parseMessage(rows.getJSONObject(i)))
+            if (!response.optBoolean("more") || rows.length() == 0) break
+            val last = updates.last().id
+            if (last < versions[cursor].id) break
+            while (cursor < versions.size && versions[cursor].id <= last) cursor++
+        }
+        return updates to removed
+    }
 
     internal fun mediaState(token: String, chat: Long, ids: Collection<Long>): Map<Long, NativeMediaState> {
         if (ids.isEmpty()) return emptyMap()
@@ -619,7 +699,9 @@ class NativeApi(baseUrl: String, requestTimeoutSeconds:Long=0) {
             row.optString("forwarded_name").takeIf { it.isNotBlank() && it != "null" }, file?.optLong("size") ?: 0L, nullableText(row, "album_id"), row.optLong("chat_id"), row.optJSONObject("expression")?.optString("kind"), nullableText(row, "expression_id"),
             row.optJSONArray("emoji_entities")?.let { values -> (0 until values.length()).map { NativeEmojiEntity.parse(values.getJSONObject(it)) } } ?: emptyList(), topicName = nullableText(row,"topic_name").orEmpty(), clientId = nullableText(row, "client_id"),
             mediaSpoiler = row.optInt("media_spoiler") == 1 || row.optBoolean("media_spoiler"),
-            albumOrder = row.optInt("album_order", -1).takeIf { it in 0..9 })
+            albumOrder = row.optInt("album_order", -1).takeIf { it in 0..9 },
+            interactiveJson = nativeInteractiveJson(row), effect = nullableText(row, "effect")?.takeIf { it in nativeSendEffects },
+            silent = row.optInt("silent") == 1 || row.optBoolean("silent"), revision = row.optLong("sync_revision", -1))
     }
     private fun nullableText(row: JSONObject, key: String): String? = row.optString(key).takeIf { it.isNotBlank() && it != "null" }
     private fun apiError(body: String, code: Int): Exception = try {

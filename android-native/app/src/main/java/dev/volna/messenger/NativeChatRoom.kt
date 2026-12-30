@@ -86,11 +86,14 @@ internal fun ChatRoomScreen(
     token: String, callActive: Boolean, onCall: (VolnaChat) -> Unit, onVideo: (VolnaChat) -> Unit, onCommunity: () -> Unit, onTopics: () -> Unit,
     moreHistory: Boolean, loadingHistory: Boolean, onLoadOlder: () -> Unit, transcribingMessages: Set<Long>,
     onGallery: () -> Unit, onOpenAttachment: (VolnaMessage) -> Unit,
-    onBack: () -> Unit, onSend: (String, Long?, List<NativeEmojiEntity>, Long?, (() -> Unit)?, (Boolean) -> Unit) -> Unit,
+    onBack: () -> Unit, onSend: (String, Long?, List<NativeEmojiEntity>, Long?, NativeSendMode, (() -> Unit)?, (Boolean) -> Unit) -> Unit,
+    onInteractiveSent: (VolnaMessage) -> Unit, interactivePending: Set<Long>,
+    onCalendarPage: (Long, List<VolnaMessage>) -> Unit, onSearchMore: () -> Unit,
+    searchBusy: Boolean, searchMore: Boolean,
     pendingContent: @Composable () -> Unit,
     api: NativeApi, onSendExpression: (NativeExpression, Long?, () -> Unit) -> Unit, onAppearance: () -> Unit,
-    onPickFiles: (Boolean, String, Long?, () -> Unit) -> Unit,
-    onPickExtra: (String, String, Long?, () -> Unit) -> Unit,
+    onPickFiles: (Boolean, String, Long?, NativeReplyQuote?, () -> Unit) -> Unit,
+    onPickExtra: (String, String, Long?, NativeReplyQuote?, () -> Unit) -> Unit,
     onSendVoice: (java.io.File, Long?, () -> Unit) -> Unit,
     onPlayAudio: (VolnaMessage) -> Unit, voicePlayback: NativeVoicePlayback,
     onMessageAction: (VolnaMessage, String, String) -> Unit, onRetry: () -> Unit,
@@ -110,6 +113,16 @@ internal fun ChatRoomScreen(
     var input by composer.input
     var entities by composer.entities
     var replyTo by composer.reply
+    var quoteSource by remember(chat.id, token) { mutableStateOf<VolnaMessage?>(null) }
+    var selectedQuote by remember(chat.id, token) { mutableStateOf<Pair<VolnaMessage, NativeReplyQuote>?>(null) }
+    val quote = selectedQuote?.takeIf { it.first === replyTo }?.second
+    fun replyDefault(message: VolnaMessage) { selectedQuote = null; composer.replyTo(message) }
+    var scheduledOpen by remember(chat.id, token) { mutableStateOf(false) }
+    var scheduledEffect by remember(chat.id, token) { mutableStateOf<String?>(null) }
+    var interactiveKind by remember(chat.id, token) { mutableStateOf("") }
+    var sendOptions by remember(chat.id, token) { mutableStateOf(false) }
+    var calendarOpen by remember(chat.id, token) { mutableStateOf(false) }
+    var calendarDate by remember(chat.id, token) { mutableStateOf<String?>(null) }
     val editTarget by composer.edit
     var failedDraft by remember(chat.id, user?.id) { mutableStateOf(drafts.failed(chat.id)) }
     val panel = remember(chat.id, user?.id) { NativePanelState().apply { tab = NativeExpressionStore(context, user?.id ?: 0).lastTab } }
@@ -133,7 +146,7 @@ internal fun ChatRoomScreen(
     fun showKeyboard() { panel.open = false; panel.searching = false; scope.launch { inputFocus.requestFocus(); delay(50); keyboard?.show() } }
     fun togglePanel() { if (panel.open) showKeyboard() else { focus.clearFocus(); keyboard?.hide(); panel.open = true; panel.searching = false;  } }
 
-    LaunchedEffect(photoReply?.id) { photoReply?.takeIf { it.chatId == chat.id }?.let { composer.replyTo(it); showKeyboard(); onPhotoReplyConsumed() } }
+    LaunchedEffect(photoReply?.id) { photoReply?.takeIf { it.chatId == chat.id }?.let { replyDefault(it); showKeyboard(); onPhotoReplyConsumed() } }
     var searchOpen by remember(chat.id) { mutableStateOf(false) }
     var showPins by remember(chat.id) { mutableStateOf(false) }
     var menu by remember(chat.id) { mutableStateOf(false) }
@@ -233,19 +246,19 @@ internal fun ChatRoomScreen(
         if (lifecycle != null) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { report() } else report()
     }
     fun select(message: VolnaMessage) { selection = if (message.id in selection) selection - message.id else if (selection.size < 50) selection + message.id else selection }
-    fun submit() {
+    fun submit(mode: NativeSendMode = NativeSendMode()) {
         if (input.text.isBlank() || busy || recorder.recording) return
         val submitted = input
         val submittedEntities = entities
         val submittedReply = replyTo
         val submittedEdit = editTarget
         if (submittedEdit != null) {
-            onSend(submitted.text, null, submittedEntities, submittedEdit.id, null) { success ->
+            onSend(submitted.text, null, submittedEntities, submittedEdit.id, NativeSendMode(), null) { success ->
                 if (success) composer.editSaved(submittedEdit.id, submitted.text, submittedEntities)
             }
             return
         }
-        onSend(submitted.text, submittedReply?.id, submittedEntities, null, {
+        onSend(submitted.text, submittedReply?.id, submittedEntities, null, mode.copy(quote = quote), {
             if (editTarget == null && input.text == submitted.text && entities == submittedEntities) {
                 clearInput()
                 if (replyTo == submittedReply) replyTo = null
@@ -255,6 +268,7 @@ internal fun ChatRoomScreen(
         inputFocus.requestFocus()
     }
     val selected = (messages + searchResults + pinnedMessages).distinctBy { it.id }.filter { it.id in selection }.sortedBy { it.id }
+    val zipSelected = rememberNativeZipExport(token, api, chat.id, selected) { selection = emptySet() }
     val backdrop = remember(chat.id) { HazeState() }
     CompositionLocalProvider(LocalNativeBackdrop provides backdrop) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -268,7 +282,8 @@ internal fun ChatRoomScreen(
                 Box {
                     IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "Действия с выбранными", tint = Muted) }
                     DropdownMenu(menu, { menu = false }, properties = androidx.compose.ui.window.PopupProperties(focusable = false)) {
-                        if (selected.size == 1 && !selected.first().deleted && chat.canSend) DropdownMenuItem(text = { NativeText("Ответить") }, onClick = { menu = false; composer.replyTo(selected.first()); selection = emptySet() })
+                        if (zipSelected != null) DropdownMenuItem(text = { NativeText("Сохранить в ZIP") }, leadingIcon = { Icon(Icons.Outlined.Archive, null) }, onClick = { menu = false; zipSelected() })
+                        if (selected.size == 1 && !selected.first().deleted && chat.canSend) DropdownMenuItem(text = { NativeText("Ответить") }, onClick = { menu = false; replyDefault(selected.first()); selection = emptySet() })
                         DropdownMenuItem(text = { NativeText("Копировать") }, onClick = { menu = false; clipboard.setText(AnnotatedString(selected.joinToString("\n") { it.text })); selection = emptySet() })
                     }
                 }
@@ -290,6 +305,8 @@ internal fun ChatRoomScreen(
                         DropdownMenuItem(text = { NativeText("Профиль и информация") }, onClick = { menu = false; if (chat.kind in listOf("group", "channel")) onCommunity() else onOpenProfile(chat.peerId) })
                         DropdownMenuItem(text = { NativeText("Изменить оформление") }, leadingIcon = { Icon(Icons.Outlined.Palette, null) }, onClick = { menu = false; onAppearance() })
                         DropdownMenuItem(text = { NativeText("Поиск") }, onClick = { menu = false; searchOpen = !searchOpen; showPins = false; if (!searchOpen) onSearch("") })
+                        DropdownMenuItem(text = { NativeText("Перейти к дате") }, leadingIcon = { Icon(Icons.Outlined.CalendarMonth, null) }, onClick = { menu = false; calendarOpen = true })
+                        DropdownMenuItem(text = { NativeText("Отложенные сообщения") }, leadingIcon = { Icon(Icons.Outlined.Schedule, null) }, onClick = { menu = false; scheduledOpen = true })
                         DropdownMenuItem(text = { NativeText("Общие медиа") }, onClick = { menu = false; onGallery() })
                         DropdownMenuItem(text = { NativeText("Закреплённые") }, onClick = { menu = false; showPins = !showPins; searchOpen = false; onSearch("") })
                         DropdownMenuItem(text = { NativeText("Выбрать сообщения") }, onClick = { menu = false; messages.lastOrNull()?.let(::select) })
@@ -303,11 +320,22 @@ internal fun ChatRoomScreen(
             NativePinnedMessage(pinnedMessages.last(), { jump(it) }) { showPins = true; searchOpen = false; onSearch("") }
         }
         topicNavigation()
-        if (searchOpen) NativeSearchField(searchQuery, onSearch, "Найти в переписке")
+        if (searchOpen) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { NativeSearchField(searchQuery, onSearch, "Найти в переписке") }
+                IconButton(onClick = { calendarOpen = true }) { Icon(Icons.Outlined.CalendarMonth, "Перейти к дате", tint = Accent) }
+            }
+            if (chat.saved) NativeSavedTags(api, token, chat.id, searchQuery, onSearch)
+            if (searchBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (searchQuery.isNotBlank()) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                NativeText("Найдено · ${searchResults.size}", Modifier.weight(1f), color = Muted, fontSize = 13.sp)
+                if (searchMore) TextButton(enabled = !searchBusy, onClick = onSearchMore) { NativeText("Ещё результаты") }
+            }
+        }
         if (showPins) Row(Modifier.fillMaxWidth().background(Panel).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) { NativeText("Закреплённые · ${pinnedMessages.size}", Modifier.weight(1f), color = Accent, fontSize = 13.sp); TextButton(onClick = { showPins = false }) { NativeText("Закрыть") } }
         if (error.isNotBlank()) NativeConnectionNotice(error, onRetry)
         Box(Modifier.weight(1f).fillMaxWidth().hazeSource(backdrop, zIndex = 1f, key = "history")) {
-            if (timeline.isEmpty() && uploadKey == null) Column(Modifier.fillMaxWidth().align(Alignment.Center)) { NativeEmptyState(Icons.Outlined.ChatBubbleOutline, if (searchQuery.isNotBlank()) "Ничего не найдено" else if (showPins) "Нет закреплённых сообщений" else "Начните разговор") }
+            if (timeline.isEmpty() && uploadKey == null && !searchBusy) Column(Modifier.fillMaxWidth().align(Alignment.Center)) { NativeEmptyState(Icons.Outlined.ChatBubbleOutline, if (searchQuery.isNotBlank()) "Ничего не найдено" else if (showPins) "Нет закреплённых сообщений" else "Начните разговор") }
             LazyColumn(state = listState, modifier = Modifier.fillMaxSize().graphicsLayer { alpha = if (firstScroll || timeline.isEmpty()) 1f else 0f }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy((LocalNativeAppearance.current.spacing - 2).coerceAtLeast(1).dp)) {
                 if (historyButton) item(key = "history") { TextButton(onClick = { if (moreHistory) onLoadOlder() else callPages++ }, enabled = !loadingHistory, modifier = Modifier.fillMaxWidth()) { if (loadingHistory) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else NativeText(if (moreHistory) "Более ранние сообщения" else "Более ранние звонки", fontSize = 12.sp) } }
                 itemsIndexed(timeline, key = { _, entry -> "${chat.id}-${entry.key}" }, contentType = { _, item ->
@@ -319,20 +347,25 @@ internal fun ChatRoomScreen(
                 }) { index, entry ->
                     val group = entry.messages
                     val previousEntry = timeline.getOrNull(index - 1)
-                    if (nativeDay(entry.createdIso) != previousEntry?.let { nativeDay(it.createdIso) }) Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) { NativeText(nativeDay(entry.createdIso), Modifier.clip(CircleShape).background(Panel.copy(alpha = .64f)).padding(horizontal = 12.dp, vertical = 5.dp), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TextMain) }
+                    if (nativeDay(entry.createdIso) != previousEntry?.let { nativeDay(it.createdIso) }) Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) { NativeText(nativeDay(entry.createdIso), Modifier.clip(CircleShape).background(Panel.copy(alpha = .64f)).clickable { calendarDate = entry.createdIso; calendarOpen = true }.padding(horizontal = 12.dp, vertical = 5.dp), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = TextMain) }
                     if (entry.call != null) {
                         NativeChatCallCard(entry.call, enabled = !callActive) { if (entry.call.video) onVideo(chat) else onCall(chat) }
                     } else {
                     val message = group.first()
                     val previous = previousEntry?.messages?.lastOrNull()
                     MessageBubble(message, group, message.senderId == user?.id, group.last().id > 0 && group.last().id <= chat.peerDelivered, group.last().id > 0 && group.last().id <= chat.peerRead, canModerate, canPin, message.id in transcribingMessages,
-                        onReply = { composer.replyTo(it); panel.open = false }, onEdit = { composer.beginEdit(it); panel.tab = "emoji" }, onForward = onForward,
+                        onReply = { replyDefault(it); panel.open = false }, onEdit = { composer.beginEdit(it); panel.tab = "emoji" }, onForward = onForward,
                         onCopy = { clipboard.setText(AnnotatedString(it.text)); Toast.makeText(context, "Скопировано", Toast.LENGTH_SHORT).show() }, onAction = { message, action, value -> onMessageAction(message, action, value); if (action == "react" && input.text.isNotBlank()) scope.launch { delay(80); inputFocus.requestFocus(); keyboard?.show() } },
                         onPlayAudio = onPlayAudio, voicePlayback = voicePlayback, token = token, onOpenAttachment = onOpenAttachment,
                         joined = nativeSameAuthor(previous, message), showAuthor = chat.kind == "group", me = user?.id,
                         selected = group.any { it.id in selection }, selectionMode = selection.isNotEmpty(), onSelect = ::select,
                         onSelectGroup = { val ids = group.map { it.id }.toSet(); selection = if (ids.all { it in selection }) selection - ids else (selection + ids).take(50).toSet() },
-                    onJump = ::jump, highlighted = group.any { it.id == highlighted }, onProfile = onOpenProfile, canReply = chat.canSend)
+                    onJump = ::jump, highlighted = group.any { it.id == highlighted }, onProfile = onOpenProfile, canReply = chat.canSend,
+                    interactiveBusy = group.first().id in interactivePending,
+                    onQuote = { quoteSource = it; panel.open = false },
+                    onShowInChat = if (searchOpen || showPins) { target ->
+                        searchOpen = false; showPins = false; onSearch(""); onJumpToMessage(target.id)
+                    } else null)
                     }
                 }
                 if(uploadKey != null && !searchOpen && !showPins)item(key="upload-$uploadKey"){ uploadContent() }
@@ -343,16 +376,17 @@ internal fun ChatRoomScreen(
             if (timeline.isNotEmpty() && (earlierWindow || awayFromBottom)) SmallFloatingActionButton(onClick = { if (earlierWindow) onNewest() else jumpBottom() }, modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp), containerColor = Panel, contentColor = Accent) { BadgedBox(badge = { if (newMessages > 0) Badge { NativeText(newMessages.toString()) } }) { Icon(Icons.Outlined.KeyboardArrowDown, "К новым сообщениям") } }
         }
         pendingContent()
+        NativeCloudDraft(api, token, user?.id ?: 0L, chat.id, composer, pending = busy || outgoing != null)
         if (replyTo != null || editTarget != null) Row(Modifier.fillMaxWidth().background(Panel).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.width(3.dp).height(34.dp).background(Accent))
-            Column(Modifier.weight(1f).padding(horizontal = 10.dp, vertical = 8.dp)) { NativeText(if (editTarget != null) "Редактирование" else "Ответ ${replyTo?.senderName}", color = Accent, fontWeight = FontWeight.Medium, fontSize = 12.sp); NativeText((editTarget?.text ?: replyTo?.text).orEmpty().ifBlank { "Вложение" }, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp) }
+            Column(Modifier.weight(1f).padding(horizontal = 10.dp, vertical = 8.dp)) { NativeText(if (editTarget != null) "Редактирование" else if (quote != null) "Цитата · ${replyTo?.senderName}" else "Ответ ${replyTo?.senderName}", color = Accent, fontWeight = FontWeight.Medium, fontSize = 12.sp); NativeText((editTarget?.text ?: quote?.text ?: replyTo?.text).orEmpty().ifBlank { "Вложение" }, color = Muted, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp) }
             IconButton(onClick = { if (editTarget != null) composer.cancelEdit() else replyTo = null }) { Icon(Icons.Outlined.Close, "Отменить ответ или редактирование", tint = Muted) }
         }
         if (!chat.canSend) NativeText(if(chat.topicClosed) "Тема закрыта" else "Публиковать могут только администраторы", Modifier.fillMaxWidth().background(Panel).padding(16.dp), color = Muted, fontSize = 13.sp)
         else NativeGlassSurface(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 5.dp).onSizeChanged { composerHeight = it.height / density.density }, radius = 28.dp, floating = true) { Row(Modifier.fillMaxWidth().padding(horizontal = 3.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             if(!recorder.recording)NativeBotMenu(botCommands,enabled=!busy&&!botSending){ command->
                 botSending=true
-                onSend(command, null, emptyList(), null, null) { botSending = false }
+                onSend(command, null, emptyList(), null, NativeSendMode(), null) { botSending = false }
             }
             IconButton(onClick = { if (editTarget != null) panel.tab = "emoji"; togglePanel() }) { Icon(if (panel.open) Icons.Outlined.Keyboard else Icons.Outlined.EmojiEmotions, if (panel.open) "Переключиться на клавиатуру" else "Эмодзи, стикеры и GIF", tint = Muted) }
             if (recorder.recording) {
@@ -378,7 +412,19 @@ internal fun ChatRoomScreen(
                 if (!recorder.recording) IconButton(onClick = { attachmentMenu = true }, enabled = !busy && editTarget == null) { Icon(Icons.Outlined.AttachFile, "Вложение", tint = Muted) }
             }
             if (input.text.isBlank() && editTarget == null || recorder.recording) NativeRecordButton(recorder, enabled = !busy && !callActive) { micPermission.launch(Manifest.permission.RECORD_AUDIO) }
-            else IconButton(onClick = ::submit, enabled = !busy, modifier = Modifier.size(48.dp).clip(CircleShape).background(Accent)) { if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = AccentText, strokeWidth = 2.dp) else Icon(if (editTarget != null) Icons.Outlined.Check else Icons.Outlined.Send, "Отправить сообщение", tint = AccentText) }
+            else Box {
+                Box(Modifier.size(48.dp).clip(CircleShape).background(Accent)
+                    .combinedClickable(enabled = !busy, onClick = { submit() },
+                        onLongClick = if (editTarget == null) ({ sendOptions = true }) else null,
+                        onLongClickLabel = "Варианты отправки"), contentAlignment = Alignment.Center) {
+                    if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = AccentText, strokeWidth = 2.dp)
+                    else Icon(if (editTarget != null) Icons.Outlined.Check else Icons.Outlined.Send, "Отправить сообщение", tint = AccentText)
+                }
+                if (sendOptions) NativeSendOptions({ sendOptions = false }, { scheduledEffect = it; sendOptions = false; scheduledOpen = true }) {
+                    sendOptions = false
+                    submit(it)
+                }
+            }
         } }
         if (panel.open && !recorder.recording && chat.canSend) {
             val reserved = 108f + composerHeight + (if (replyTo != null || editTarget != null) 54f else 0f) + (if (searchOpen || showPins || pinnedMessages.isNotEmpty()) 56f else 0f) + (if (error.isNotBlank()) 48f else 0f)
@@ -398,9 +444,37 @@ internal fun ChatRoomScreen(
         Column(Modifier.fillMaxWidth().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(16.dp)) { NativeText("Форматирование текста", fontWeight = FontWeight.Bold); NativeText("Выделите текст или вставьте заготовку", color = Muted, fontSize = 12.sp); nativeFormatOptions.forEach { (kind,label) -> TextButton(onClick = { applyFormat(kind) }, modifier = Modifier.fillMaxWidth()) { NativeText(label) } } }
     }
     if (formattingDialog != null) AlertDialog(onDismissRequest = { formattingDialog = null; formattingSelection = null; inputFocus.requestFocus() }, title = { NativeText(if(formattingDialog == "link") "Гиперссылка" else "Блок кода") }, text = { Column { OutlinedTextField(value = formattingOption, onValueChange = { formattingOption = it }, label = { NativeText(if(formattingDialog == "link") "Адрес ссылки" else "Язык кода") }, singleLine = true); NativeText(if(formattingDialog == "link") "Полный адрес http:// или https://" else "Например: js, python, json, sql. Можно оставить пустым.", color = Muted, fontSize = 12.sp); if(formattingError.isNotBlank()) NativeText(formattingError,color = MaterialTheme.colorScheme.error) } }, confirmButton = { TextButton(onClick = { applyFormat(formattingDialog!!,formattingOption) }) { NativeText("Применить") } }, dismissButton = { TextButton(onClick = { formattingDialog = null; formattingSelection = null; inputFocus.requestFocus() }) { NativeText("Отмена") } })
+    if (scheduledOpen) key(chat.id, token) {
+        NativeScheduledDialog(api, token, user?.id ?: 0L, chat, input.text, entities, replyTo?.id,
+            chat.canSend && editTarget == null, { scheduledOpen = false; scheduledEffect = null }, scheduledEffect, quote) { sent, spans, reply ->
+            if (editTarget == null && input.text == sent && entities == spans && replyTo?.id == reply) {
+                clearInput(); replyTo = null
+            }
+        }
+    }
+    if (calendarOpen) NativeChatCalendar(api, token, chat.id, { calendarOpen = false; calendarDate = null }, calendarDate) { id, rows ->
+        calendarDate = null; calendarOpen = false; showPins = false; searchOpen = false; onSearch("")
+        onCalendarPage(id, rows)
+    }
+    quoteSource?.let { original ->
+        NativeQuoteDialog(original, { quoteSource = null }) { part ->
+            composer.replyTo(original)
+            selectedQuote = original to part
+            quoteSource = null
+            showKeyboard()
+        }
+    }
+    if (interactiveKind.isNotBlank() && chat.canSend) key(chat.id, token, interactiveKind) {
+        NativeInteractiveComposer(interactiveKind == "poll", chat.id, token, api, { interactiveKind = "" }) { row ->
+            onInteractiveSent(row); jumpBottom()
+        }
+    }
     if (attachmentMenu) ModalBottomSheet(onDismissRequest = { attachmentMenu = false }, containerColor = Panel) {
         NativeText("Вложение", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-        val options = listOf(Triple("gallery", "Галерея", Icons.Outlined.PhotoLibrary), Triple("camera", "Камера", Icons.Outlined.PhotoCamera), Triple("file", "Файл", Icons.Outlined.Description), Triple("location", "Местоположение", Icons.Outlined.LocationOn), Triple("contact", "Контакт", Icons.Outlined.PersonOutline), Triple("music", "Музыка", Icons.Outlined.MusicNote))
+        val options = listOf(Triple("gallery", "Галерея", Icons.Outlined.PhotoLibrary), Triple("camera", "Камера", Icons.Outlined.PhotoCamera), Triple("file", "Файл", Icons.Outlined.Description), Triple("location", "Местоположение", Icons.Outlined.LocationOn), Triple("contact", "Контакт", Icons.Outlined.PersonOutline), Triple("music", "Музыка", Icons.Outlined.MusicNote),
+            Triple("poll", "Опрос", Icons.Outlined.Poll), Triple("checklist", "Чек-лист", Icons.Outlined.Checklist),
+            Triple("schedule", "Отложить", Icons.Outlined.Schedule))
+        Column(Modifier.fillMaxWidth().verticalScroll(androidx.compose.foundation.rememberScrollState())) {
         options.chunked(3).forEach { row ->
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
                 row.forEach { (key, label, icon) ->
@@ -408,8 +482,10 @@ internal fun ChatRoomScreen(
                         attachmentMenu = false
                         val caption = input.text
                         val sent = { if (editTarget == null && input.text == caption) clearInput(); replyTo = null }
-                        if (key == "gallery" || key == "file") onPickFiles(key == "gallery", caption, replyTo?.id, sent)
-                        else onPickExtra(key, caption, replyTo?.id, sent)
+                        if (key == "poll" || key == "checklist") interactiveKind = key
+                        else if (key == "schedule") scheduledOpen = true
+                        else if (key == "gallery" || key == "file") onPickFiles(key == "gallery", caption, replyTo?.id, quote, sent)
+                        else onPickExtra(key, caption, replyTo?.id, quote, sent)
                     }.padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(icon, label, tint = Accent, modifier = Modifier.size(32.dp))
                         NativeText(label, fontSize = 12.sp, color = TextMain, modifier = Modifier.padding(top = 8.dp))
@@ -418,6 +494,7 @@ internal fun ChatRoomScreen(
             }
         }
         Spacer(Modifier.height(24.dp))
+        }
     }
     if (deleteSelected) AlertDialog(onDismissRequest = { deleteSelected = false }, title = { NativeText("Удалить ${selected.size} сообщений?") }, text = { NativeText("Сообщения будут удалены у всех участников переписки.") }, confirmButton = { TextButton(onClick = { selected.forEach { onMessageAction(it, "delete", "") }; selection = emptySet(); deleteSelected = false }) { NativeText("Удалить", color = MaterialTheme.colorScheme.error) } }, dismissButton = { TextButton(onClick = { deleteSelected = false }) { NativeText("Отмена") } })
 }
@@ -426,7 +503,8 @@ internal fun ChatRoomScreen(
 internal fun MessageBubble(message: VolnaMessage, group: List<VolnaMessage>, isMine: Boolean, peerDelivered: Boolean, peerRead: Boolean, canModerate: Boolean, canPin: Boolean, transcribing: Boolean,
     onReply: (VolnaMessage) -> Unit, onEdit: (VolnaMessage) -> Unit, onForward: (VolnaMessage) -> Unit, onCopy: (VolnaMessage) -> Unit, onAction: (VolnaMessage, String, String) -> Unit,
     onPlayAudio: (VolnaMessage) -> Unit, voicePlayback: NativeVoicePlayback, token: String, onOpenAttachment: (VolnaMessage) -> Unit,
-    joined: Boolean, showAuthor: Boolean, me: Long?, selected: Boolean, selectionMode: Boolean, onSelect: (VolnaMessage) -> Unit, onSelectGroup: () -> Unit, onJump: (Long) -> Unit, highlighted: Boolean, onProfile: (Long) -> Unit, canReply: Boolean
+    joined: Boolean, showAuthor: Boolean, me: Long?, selected: Boolean, selectionMode: Boolean, onSelect: (VolnaMessage) -> Unit, onSelectGroup: () -> Unit, onJump: (Long) -> Unit, highlighted: Boolean, onProfile: (Long) -> Unit, canReply: Boolean,
+    interactiveBusy: Boolean = false, onQuote: ((VolnaMessage) -> Unit)? = null, onShowInChat: ((VolnaMessage) -> Unit)? = null
 ) {
     var menu by remember(message.id) { mutableStateOf(false) }
     var targetId by remember(message.id) { mutableStateOf(message.id) }
@@ -440,7 +518,7 @@ internal fun MessageBubble(message: VolnaMessage, group: List<VolnaMessage>, isM
     val emojiCatalog = LocalEmojiCatalog.current
     val emojiAnimation = NativeAnimatedEmojiCatalog.file(LocalContext.current, emojiText)
     var emojiReplay by remember(message.id) { mutableStateOf(0) }
-    val standaloneEmoji = !message.deleted && message.attachmentId == null && message.expressionKind == null && message.emojiEntities.isEmpty() && message.reply == null && message.forwardedName == null && emojiCatalog?.spans(emojiText)?.let { spans -> spans.size == 1 && spans[0].first == emojiText.indices } == true
+    val standaloneEmoji = message.interactiveJson == null && !message.deleted && message.attachmentId == null && message.expressionKind == null && message.emojiEntities.isEmpty() && message.reply == null && message.forwardedName == null && emojiCatalog?.spans(emojiText)?.let { spans -> spans.size == 1 && spans[0].first == emojiText.indices } == true
     val sticker = message.expressionKind == "sticker" || message.attachmentMime == "image/webp" && message.attachmentName.orEmpty().startsWith("Стикер-")
     val visualMedia = !message.deleted && !sticker && group.all { it.attachmentId != null && (it.attachmentMime?.startsWith("image/") == true || it.attachmentMime?.startsWith("video/") == true) }
     val photoAspect = if (visualMedia && group.size == 1 && message.attachmentMime?.startsWith("image/") == true)
@@ -462,7 +540,7 @@ internal fun MessageBubble(message: VolnaMessage, group: List<VolnaMessage>, isM
     val maxWidth = photoWidth.coerceAtLeast(140.dp).coerceAtMost(widthLimit)
     val overlayStamp = visualMedia && group.all { it.text.isBlank() } &&
         (photoAspect == null || photoWidth >= 100.dp && photoWidth / ratio >= 44.dp)
-    val compactText = !standaloneEmoji && message.text.isNotBlank() && message.attachmentId == null && message.reply == null && message.forwardedName == null && !message.deleted && !message.edited && message.reactions.isEmpty() && message.emojiEntities.isEmpty() && group.size == 1 && !(showAuthor && !isMine)
+    val compactText = message.interactiveJson == null && !standaloneEmoji && message.text.isNotBlank() && message.attachmentId == null && message.reply == null && message.forwardedName == null && !message.deleted && !message.edited && message.reactions.isEmpty() && message.emojiEntities.isEmpty() && group.size == 1 && !(showAuthor && !isMine)
     val minWidth = when {
         message.deleted -> 0.dp
         group.size > 1 -> maxWidth
@@ -508,7 +586,9 @@ internal fun MessageBubble(message: VolnaMessage, group: List<VolnaMessage>, isM
                     message.attachmentMime?.startsWith("audio/") == true -> NativeVoiceMessage(message, token, voicePlayback, { if (selectionMode) onSelect(message) else onPlayAudio(message) }, transcribing, { onAction(message, "transcribe", "") }, isMine, onRetranscribe={onAction(message,"transcribe","force")},onTranscriptConsumed={onAction(message,"clear-transcript","")})
                     else -> Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { if (selectionMode) onSelect(message) else onOpenAttachment(message) }, verticalAlignment = Alignment.CenterVertically) { Box(Modifier.size(46.dp).clip(CircleShape).background(Accent.copy(alpha=.24f)),contentAlignment=Alignment.Center){Icon(Icons.Outlined.Description,null,tint=Accent,modifier=Modifier.size(24.dp))}; Column(Modifier.weight(1f).padding(start = 8.dp)) { NativeText(message.attachmentName.orEmpty(), color = TextMain, fontSize = 14.sp, fontWeight=FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis); NativeText(uploadBytesLabel(message.attachmentSize) + message.attachmentName.orEmpty().substringAfterLast('.', "").takeIf{it.isNotBlank()}?.let{" · "+it.uppercase(java.util.Locale.ROOT)}.orEmpty(), color = Accent, fontSize = 12.sp) } }
                 }
-                if (message.text.isNotBlank()) {
+                if (message.effect != null) NativeMessageEffect(message)
+                if (message.interactiveJson != null) NativeInteractiveMessage(message, me, canReply, selectionMode, onSelectGroup, onAction, interactiveBusy)
+                else if (message.text.isNotBlank()) {
                     if (standaloneEmoji && emojiAnimation != null) NativeAnimatedEmoji(emojiText, emojiAnimation, emojiReplay)
                     else if (standaloneEmoji) NativeText(emojiText, fontSize = 96.sp, lineHeight = 104.sp)
                     else if (compactText) NativeMessagePair(content = {
@@ -526,11 +606,17 @@ internal fun MessageBubble(message: VolnaMessage, group: List<VolnaMessage>, isM
                 if (overlayStamp && group.size == 1 && message.reactions.isNotEmpty()) NativeMessageReactions(message, me, { onAction(message, "react", it) }, { reactionPicker = true }, token)
                 DropdownMenu(menu, { menu = false }, properties = androidx.compose.ui.window.PopupProperties(focusable = false)) {
                     if (!target.deleted) Row(Modifier.padding(horizontal = 4.dp)) { NativeEmoji.take(5).forEach { emoji -> NativeText(emoji, Modifier.size(44.dp).clickable { menu = false; onAction(target, "react", emoji) }.padding(8.dp), fontSize = 22.sp) }; IconButton(onClick = { menu = false; reactionPicker = true }) { Icon(Icons.Outlined.Add, "Другие реакции") } }
+                    if (onShowInChat != null && !target.deleted) DropdownMenuItem(text = { NativeText("Показать в чате") }, leadingIcon = { Icon(Icons.Outlined.ChatBubbleOutline, null) }, onClick = { menu = false; onShowInChat(target) })
+                    if (onQuote != null && !target.deleted && canReply && target.text.isNotBlank() && target.interactiveJson == null)
+                        DropdownMenuItem(text = { NativeText("Цитировать фрагмент") }, leadingIcon = { Icon(Icons.Outlined.FormatQuote, null) }, onClick = { menu = false; onQuote(target) })
                     if (!target.deleted && canReply) DropdownMenuItem(text = { NativeText("Ответить") }, leadingIcon = { Icon(Icons.Outlined.Reply, null) }, onClick = { menu = false; onReply(target) })
                     if (!target.deleted) DropdownMenuItem(text = { NativeText("Переслать") }, leadingIcon = { Icon(Icons.Outlined.ArrowForward, null) }, onClick = { menu = false; onForward(target) })
                     if (target.text.isNotBlank()) DropdownMenuItem(text = { NativeText("Копировать") }, leadingIcon = { Icon(Icons.Outlined.ContentCopy, null) }, onClick = { menu = false; onCopy(target) })
                     DropdownMenuItem(text = { NativeText("Выбрать") }, leadingIcon = { Icon(Icons.Outlined.CheckCircleOutline, null) }, onClick = { menu = false; onSelect(target) })
                     if (target.senderId == me && target.id > 0 && visualMedia && target.expressionKind == null && canReply) {
+                        if (target.albumId != null) DropdownMenuItem(text = { NativeText("Изменить порядок") },
+                            leadingIcon = { Icon(Icons.Outlined.SwapVert, null) },
+                            onClick = { menu = false; onAction(target, "album-order", "") })
                         DropdownMenuItem(text = {
                             NativeText(if (target.mediaSpoiler) "Снять спойлер" else "Скрыть под спойлером")
                         }, leadingIcon = {
@@ -540,7 +626,7 @@ internal fun MessageBubble(message: VolnaMessage, group: List<VolnaMessage>, isM
                             onAction(target, "media-spoiler", (!target.mediaSpoiler).toString())
                         })
                     }
-                    if (target.senderId == me && !target.deleted && canReply) DropdownMenuItem(text = { NativeText("Изменить") }, leadingIcon = { Icon(Icons.Outlined.Edit, null) }, onClick = { menu = false; onEdit(target) })
+                    if (target.senderId == me && !target.deleted && target.interactiveJson == null && canReply) DropdownMenuItem(text = { NativeText("Изменить") }, leadingIcon = { Icon(Icons.Outlined.Edit, null) }, onClick = { menu = false; onEdit(target) })
                     if (canPin && !target.deleted) DropdownMenuItem(text = { NativeText(if (target.pinned) "Открепить" else "Закрепить") }, leadingIcon = { Icon(Icons.Outlined.PushPin, null) }, onClick = { menu = false; onAction(target, "pin", "") })
                     if (target.attachmentId != null && !target.deleted) DropdownMenuItem(text = { NativeText(if (spoilers.hidden(target)) "Показать медиа" else "Открыть или сохранить") }, onClick = {
                         menu = false

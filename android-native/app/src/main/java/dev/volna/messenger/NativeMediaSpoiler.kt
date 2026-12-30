@@ -38,6 +38,8 @@ internal class NativeSpoilers {
         return (live[key] ?: m.mediaSpoiler) && revealed[key] != true
     }
 
+    fun wasRevealed(m: VolnaMessage) = revealed[item(m)] == true
+
     fun reveal(m: VolnaMessage) {
         if (hidden(m)) revealed[item(m)] = true
     }

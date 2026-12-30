@@ -223,6 +223,14 @@ class MessagingService : Service() {
             val type = event.optString("type")
             if (type.startsWith("call.") || type.startsWith("rtc.")) { NativeCalls.serverEvent(token,event); streams[userId]?.callsWorker?.interrupt(); return }
             if (type == "ready") { streams[userId]?.let { it.receiptSyncVersion++ }; signals.tryEmit(NativeSessionSignal(userId, "connected", 0, 0)); return }
+            if (type == "draft") {
+                signals.tryEmit(NativeSessionSignal(userId, type, event.optLong("chat_id"), userId))
+                return
+            }
+            if (type == "scheduled") {
+                signals.tryEmit(NativeSessionSignal(userId, type, event.optLong("chat_id"), 0))
+                return
+            }
             if (type == "stories" || type == "story-seen") {
                 signals.tryEmit(NativeSessionSignal(userId, type, 0, event.optLong("user_id"),
                     deletedStoryId = event.optLong("deleted_story_id"), seenStoryId = event.optLong("story_id")))
@@ -279,7 +287,7 @@ class MessagingService : Service() {
             launch.putExtra("chat_id", chatId).putExtra("message_id", id).putExtra("account_id", userId)
             val notificationId = ((id xor (id ushr 32)).toInt() and 0x1fffffff) + if (isReaction) 0x20000000 else 0
             val pending = PendingIntent.getActivity(this, notificationId, launch, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-            val channel = if (event.optBoolean("silent")) SILENT_CHANNEL else NativeNotificationSounds.messageChannel(this, userId)
+            val channel = if (event.optBoolean("silent") || parsed.silent) SILENT_CHANNEL else NativeNotificationSounds.messageChannel(this, userId)
             val notificationBuilder = builder(nativeNotificationBrandTitle(title, settings.getBoolean("watch_brand_label",false)), body, channel).setContentIntent(pending).setAutoCancel(true)
                 .setGroup("volna-messages-$userId").setOnlyAlertOnce(false)
             var wearableReply: Notification.Action? = null

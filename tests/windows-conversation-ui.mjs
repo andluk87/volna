@@ -100,6 +100,28 @@ try{
  await expect(page.locator('#message-'+rows[5].id)).toBeInViewport();
  await expect(page.locator('#message-'+rows.at(-1).id)).toHaveCount(0);
  assert.equal(lastRead(),rows[4].id);
+ // Use the same endpoint as the Android editor. Only the owner's window sees the draft.
+ const cloud=async(session,data)=>{
+  const response=await fetch(api+'/api/chats/'+c.id+'/draft',{method:data?'POST':'GET',
+   headers:{Authorization:'Bearer '+session.token,'Content-Type':'application/json'},body:JSON.stringify(data)});
+  assert.equal(response.status,200);return response.json();
+ };
+ await button('К последним сообщениям').click();
+ await expect(editor).toBeVisible();
+ await editor.fill('На компьютере');
+ await expect.poll(async()=>(await cloud(alice)).text,{timeout:12000}).toBe('На компьютере');
+ assert.equal((await cloud(bob)).text,'');
+ const saved=await cloud(alice);
+ const remote=await cloud(alice,{version:saved.version,text:'Продолжено на телефоне',emoji_entities:[]});
+ await expect(editor).toContainText('Продолжено на телефоне',{timeout:10000});
+ await editor.fill('Ещё печатаю');
+ await cloud(alice,{version:remote.version,text:'Другая версия',emoji_entities:[]});
+ await expect(editor).toContainText('Ещё печатаю');
+ await button('Оставить мой').click();
+ await expect.poll(async()=>(await cloud(alice)).text,{timeout:10000}).toBe('Ещё печатаю');
+ await editor.press('Control+Enter');
+ await expect.poll(async()=>(await cloud(alice)).text,{timeout:10000}).toBe('');
+ console.log('PASS Windows cloud draft restore, concurrent change, conflict and send');
  assert.deepEqual(errors,[]);console.log('PASS Windows: unread boundary, original and optimised drag/drop, keyboard search and jumps, calendar, drafts and replies, send mode across restarts, narrow window.');
 } catch(e){console.error(errors);throw e;}
 finally{await browser?.close();await vite?.close();await app.close();await rm(dir,{recursive:true,force:true});}

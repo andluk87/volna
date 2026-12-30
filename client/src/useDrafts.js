@@ -40,7 +40,7 @@ export default function useDrafts(userId){
      if(saved[id])items[id]=saved[id];
      else delete items[id];
     }
-    return {owner:userId,items};
+    return {owner:userId,items,ready:true};
    });
   }).catch(()=>{if(live)setFailed(true);});
   return()=>{live=false;};
@@ -62,12 +62,12 @@ export default function useDrafts(userId){
  },[state,userId]);
  const setDrafts=useCallback(update=>setState(previous=>{
   const id=owner.current,items=previous.owner===id?previous.items:{};
-  return {owner:id,items:typeof update==='function'?update(items):update};
+  return {...previous,owner:id,items:typeof update==='function'?update(items):update};
  }),[]);
  const clear=useCallback(()=>{
   clearDrafts(storeFor(owner.current),storageId(owner.current));
   owner.current=null;
   setState({owner:null,items:{}});
  },[]);
- return [state.owner===userId?state.items:{},setDrafts,clear,failed];
+ return [state.owner===userId?state.items:{},setDrafts,clear,failed,userId>0&&state.owner===userId&&state.ready===true];
 }

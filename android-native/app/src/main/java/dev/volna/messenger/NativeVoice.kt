@@ -225,7 +225,7 @@ internal class NativeVoicePlayback(context: Context, private val onError: (Strin
     /** Read this from draw/frame code, never poll MediaPlayer on every frame. */
     fun displayedPosition(): Int =
         if (!playing || seekPending) positionMs
-        else nativeVoiceFrame(positionMs, SystemClock.elapsedRealtime() - sampledAt, speed, durationMs)
+        else nativeVoiceFrame(positionMs, SystemClock.elapsedRealtime() - sampledAt, if (isMusic) musicSpeed else speed, durationMs)
 
     private fun releaseFocus() {
         focusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
@@ -296,16 +296,51 @@ internal class NativeVoicePlayback(context: Context, private val onError: (Strin
         private set
     val isMusic: Boolean get() = currentMessage?.let { nativeIsMusic(it) } == true
     private var queue = emptyList<VolnaMessage>()
-    private var musicToken = ""
+    private var playbackToken = ""
+    var voiceVolume by mutableStateOf(nativeVoiceGain(prefs.getFloat("voice_volume", 1f)))
+        private set
+    var voiceAutoplay by mutableStateOf(prefs.getBoolean("voice_autoplay", true))
+        private set
+    private var neighbors = NativeVoiceNeighbors()
+
+    fun bindVoice(token: String, current: VolnaMessage, upcoming: NativeVoiceNeighbors) {
+        if (isMusic || currentMessage !== current) return
+        if (playbackToken != token || upcoming.revoked) stop()
+        else neighbors = upcoming
+    }
+
+    fun stepVoice(direction: Int): Boolean {
+        val message = currentMessage ?: return false
+        if (isMusic || NativeCalls.state.value.call != null) return false
+        val target = when (direction) {
+            -1 -> neighbors.previous
+            1 -> neighbors.next
+            else -> null
+        } ?: return false
+        if (target.chatId != message.chatId || target.id == message.id) return false
+        open(playbackToken, target, 0, true)
+        return true
+    }
+
+    fun changeVoiceVolume(value: Float) {
+        voiceVolume = nativeVoiceGain(value)
+        if (!isMusic) runCatching { player?.setVolume(voiceVolume, voiceVolume) }
+        prefs.edit().putFloat("voice_volume", voiceVolume).apply()
+    }
+
+    fun changeVoiceAutoplay(value: Boolean) {
+        voiceAutoplay = value
+        prefs.edit().putBoolean("voice_autoplay", value).apply()
+    }
     var volume by mutableStateOf(1f)
         private set
     var shuffle by mutableStateOf(false)
         private set
     var repeatMode by mutableStateOf("off")
         private set
-    fun setMusicQueue(token: String, messages: List<VolnaMessage>) { musicToken=token;queue=messages.filter(::nativeIsMusic) }
-    fun toggleCurrent() { currentMessage?.let { toggle(musicToken,it) } }
-    fun seekCurrent(fraction: Float) { currentMessage?.let { seek(musicToken,it,(fraction.coerceIn(0f,1f)*durationMs).toInt()) } }
+    fun setMusicQueue(token: String, messages: List<VolnaMessage>) { playbackToken=token;queue=messages.filter(::nativeIsMusic) }
+    fun toggleCurrent() { currentMessage?.let { toggle(playbackToken,it) } }
+    fun seekCurrent(fraction: Float) { currentMessage?.let { seek(playbackToken,it,(fraction.coerceIn(0f,1f)*durationMs).toInt()) } }
     fun changeVolume(value: Float) { volume=value.coerceIn(0f,1f);player?.setVolume(volume,volume) }
     fun toggleShuffle() { shuffle=!shuffle }
     fun changeRepeat() { repeatMode=when(repeatMode){"off"->"all";"all"->"one";else->"off"} }
@@ -314,7 +349,7 @@ internal class NativeVoicePlayback(context: Context, private val onError: (Strin
         val message=currentMessage?:return
         if(direction<0&&positionMs>3000){seekCurrent(0f);return}
         val next=nativeMusicNext(queue.map{it.id},message.id,direction,shuffle,repeatMode=="all")
-        if(next!=null)queue.firstOrNull{it.id==next}?.let{open(musicToken,it,0,true)}
+        if(next!=null)queue.firstOrNull{it.id==next}?.let{open(playbackToken,it,0,true)}
         else if(completed){playing=false;positionMs=durationMs;ticker?.cancel();releaseFocus()}
     }
 
@@ -351,6 +386,8 @@ internal class NativeVoicePlayback(context: Context, private val onError: (Strin
     private fun open(token: String, message: VolnaMessage, seekMs: Int, play: Boolean) {
         stop(clearQueue=false)
         val version = generation
+        playbackToken = token
+        if (!nativeIsMusic(message)) queue = emptyList()
         currentMessage=message
         messageId = message.id; loading = true
         pendingSeek = seekMs; playWhenReady = play
@@ -360,7 +397,7 @@ internal class NativeVoicePlayback(context: Context, private val onError: (Strin
                 if (version != generation) return@launch
                 val next = MediaPlayer().also { player = it }
                 next.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(if(nativeIsMusic(message))AudioAttributes.CONTENT_TYPE_MUSIC else AudioAttributes.CONTENT_TYPE_SPEECH).build())
-                val gain=if(nativeIsMusic(message))volume else 1f
+                val gain=if(nativeIsMusic(message))volume else voiceVolume
                 next.setVolume(gain,gain)
                 next.setDataSource(audio.file.absolutePath)
                 next.setOnPreparedListener {
@@ -381,13 +418,14 @@ internal class NativeVoicePlayback(context: Context, private val onError: (Strin
                     if (version != generation || player !== it) return@setOnCompletionListener
                     seekPending = false
                     if (isMusic) {
-                        if (repeatMode == "one") open(musicToken, message, 0, true)
+                        if (repeatMode == "one") open(playbackToken, message, 0, true)
                         else nextMusic(completed = true)
                     } else {
-                        playing = false
-                        positionMs = 0
-                        ticker?.cancel()
-                        releaseFocus()
+                        // Pausing, losing focus and changing chats must never
+                        // launch another recording via a late completion.
+                        val advance = nativeAdvanceVoice(playing, voiceAutoplay, MainActivity.isVisible,
+                            MainActivity.visibleChatId, message.chatId)
+                        if (!advance || !stepVoice(1)) stop()
                     }
                 }
                 next.setOnErrorListener { failed, _, _ -> if (version == generation && player === failed) fail(IllegalStateException("Не удалось воспроизвести аудио")); true }
@@ -408,7 +446,8 @@ internal class NativeVoicePlayback(context: Context, private val onError: (Strin
     private fun fail(problem: Exception) { stop(); onError(problem.message ?: "Не удалось открыть аудио") }
     fun stop(clearQueue: Boolean = true) {
         releaseFocus()
-        currentMessage=null;if(clearQueue){queue=emptyList();musicToken=""}
+        neighbors = NativeVoiceNeighbors()
+        currentMessage=null;if(clearQueue){queue=emptyList();playbackToken=""}
         generation++; load?.cancel(); load = null; ticker?.cancel(); ticker = null
         val old = player; player = null; prepared = false
         old?.setOnPreparedListener(null); old?.setOnCompletionListener(null); old?.setOnErrorListener(null); old?.setOnSeekCompleteListener(null)

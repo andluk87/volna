@@ -41,7 +41,7 @@ async function transaction(names,mode,run){
 const validOwner=id=>Number.isSafeInteger(id)&&id>0;
 // Revisions stay local to the editor and never enter a message payload.
 const revisions=new WeakMap();
-function revision(draft){
+export function revision(draft){
  if(!draft)return null;
  if(!revisions.has(draft))revisions.set(draft,crypto.randomUUID());
  return revisions.get(draft);

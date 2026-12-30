@@ -102,7 +102,7 @@ export function createApp({ pushSender, callLogOptions={}, callDebugOptions={}, 
   const body = async req => {
     if(req.volnaParsedBody){const data=req.volnaParsedBody;delete req.volnaParsedBody;return data;}
     const path=req.url?.split('?')[0];
-    const maxBytes=path?.startsWith('/api/me/appearance/')?12582912:path==='/api/folders'?262144:path==='/api/contacts/sync'?65536:20000;
+    const maxBytes=/^\/api\/chats\/\d+\/(draft|changes)$/.test(path)?65536:path?.startsWith('/api/me/appearance/')?12582912:path==='/api/folders'?262144:path==='/api/contacts/sync'?65536:20000;
     const chunks=[];
     let bytes=0;
     for await(const chunk of req){
@@ -150,6 +150,7 @@ export function createApp({ pushSender, callLogOptions={}, callDebugOptions={}, 
     loginCodeService.refresh();
     const now = Date.now(); for (const [key, entry] of limits) if (entry.until < now) limits.delete(key);
     phoneService.cleanup(); adminService.cleanup();callDebug.cleanup();
+    handleMessaging.expireDrafts();
     if(expireStories(db,now))handleMessaging.cleanupUnused();
     for (const list of streams.values()) for (const res of list) if (res.sessionExpires < now) res.end();
   }, 30000); cleanup.unref();

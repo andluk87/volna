@@ -1,5 +1,6 @@
 import {canReadStoryFile,expireStories} from './profile-posts.mjs';
 import {scheduledMessages} from './scheduled-messages.mjs';
+import {cloudDrafts} from './cloud-drafts.mjs';
 import {chatCalendar} from './chat-calendar.mjs';
 import {replyQuote,validQuote} from '../shared/reply-quote.mjs';
 import {chatMedia} from './chat-media.mjs';
@@ -41,13 +42,34 @@ export function messaging({db,uploads,auth,member,broadcast,userById,json,body,t
   db.exec('BEGIN IMMEDIATE');
   try {
     const columns=new Set(db.prepare('PRAGMA table_info(messages)').all().map(x=>x.name));
-    for(const [name,type] of Object.entries({interactive:'TEXT',expression_id:'TEXT',album_id:'TEXT',album_order:'INTEGER',media_spoiler:'INTEGER NOT NULL DEFAULT 0',attachment_id:'TEXT',reply_to:'INTEGER',reply_quote:'TEXT',edited_at:'TEXT',deleted_at:'TEXT',forwarded_name:'TEXT',forward_source:'INTEGER',transcript:'TEXT',silent:'INTEGER NOT NULL DEFAULT 0',effect:'TEXT'}))
+    for(const [name,type] of Object.entries({sync_revision:'INTEGER NOT NULL DEFAULT 0',interactive:'TEXT',expression_id:'TEXT',album_id:'TEXT',album_order:'INTEGER',media_spoiler:'INTEGER NOT NULL DEFAULT 0',attachment_id:'TEXT',reply_to:'INTEGER',reply_quote:'TEXT',edited_at:'TEXT',deleted_at:'TEXT',forwarded_name:'TEXT',forward_source:'INTEGER',transcript:'TEXT',silent:'INTEGER NOT NULL DEFAULT 0',effect:'TEXT'}))
       if(!columns.has(name))db.exec(`ALTER TABLE messages ADD COLUMN ${name} ${type}`);
     db.exec(`CREATE TABLE IF NOT EXISTS attachments(id TEXT PRIMARY KEY,owner_id INTEGER NOT NULL REFERENCES users(id),name TEXT NOT NULL,mime TEXT NOT NULL,size INTEGER NOT NULL,created_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS reactions(message_id INTEGER NOT NULL REFERENCES messages(id),user_id INTEGER NOT NULL REFERENCES users(id),emoji TEXT NOT NULL,PRIMARY KEY(message_id,user_id,emoji));
       CREATE TABLE IF NOT EXISTS pins(chat_id INTEGER NOT NULL REFERENCES chats(id),message_id INTEGER NOT NULL REFERENCES messages(id),PRIMARY KEY(chat_id,message_id));
       CREATE INDEX IF NOT EXISTS messages_album ON messages(album_id);
       CREATE INDEX IF NOT EXISTS messages_attachment ON messages(attachment_id);
+      CREATE INDEX IF NOT EXISTS messages_reply_source ON messages(reply_to) WHERE reply_to IS NOT NULL;
+      CREATE TRIGGER IF NOT EXISTS sync_message_changes AFTER UPDATE OF
+        text,interactive,deleted_at,edited_at,attachment_id,album_id,album_order,media_spoiler,expression_id,reply_quote
+        ON messages BEGIN
+        UPDATE messages SET sync_revision=sync_revision+1 WHERE id=NEW.id;
+      END;
+      CREATE TRIGGER IF NOT EXISTS sync_reply_changes AFTER UPDATE OF text,deleted_at ON messages BEGIN
+        UPDATE messages SET sync_revision=sync_revision+1 WHERE reply_to=NEW.id;
+      END;
+      CREATE TRIGGER IF NOT EXISTS sync_add_reaction AFTER INSERT ON reactions BEGIN
+        UPDATE messages SET sync_revision=sync_revision+1 WHERE id=NEW.message_id;
+      END;
+      CREATE TRIGGER IF NOT EXISTS sync_remove_reaction AFTER DELETE ON reactions BEGIN
+        UPDATE messages SET sync_revision=sync_revision+1 WHERE id=OLD.message_id;
+      END;
+      CREATE TRIGGER IF NOT EXISTS sync_add_pin AFTER INSERT ON pins BEGIN
+        UPDATE messages SET sync_revision=sync_revision+1 WHERE id=NEW.message_id;
+      END;
+      CREATE TRIGGER IF NOT EXISTS sync_remove_pin AFTER DELETE ON pins BEGIN
+        UPDATE messages SET sync_revision=sync_revision+1 WHERE id=OLD.message_id;
+      END;
       COMMIT;`);
   }catch(e){db.exec('ROLLBACK');throw e;}
   // Transcriptions are private per-request UI results, never part of message history.
@@ -202,6 +224,7 @@ export function messaging({db,uploads,auth,member,broadcast,userById,json,body,t
     const expressionService=expressions();
     if(!expressionService)return;
     expireStories(db);
+    drafts.expire();
     const unused=db.prepare('SELECT id FROM attachments WHERE created_at<? AND NOT EXISTS (SELECT 1 FROM messages WHERE attachment_id=attachments.id) AND NOT EXISTS (SELECT 1 FROM users WHERE avatar_id=attachments.id) AND NOT EXISTS (SELECT 1 FROM profile_posts WHERE attachment_id=attachments.id AND deleted=0)').all(Date.now()-86400000);
     for(const file of unused){
       if(expressionService.fileUsed(file.id)||db.prepare('SELECT 1 FROM scheduled_files WHERE file=?').get(file.id))continue;
@@ -221,7 +244,9 @@ export function messaging({db,uploads,auth,member,broadcast,userById,json,body,t
   };
   let uploadCount=0;
   const pendingTranscriptions=new Map();let activeTranscriptions=0;
+  const drafts=cloudDrafts({db,auth,member,canPublish,expressions,body,json,publish});
   const handle=async(req,res,url,uid)=>{
+    if(url.pathname.endsWith('/draft')&&await drafts(req,res,url,uid))return true;
     const path=url.pathname,method=req.method;
     const schedulePath=path.match(/^\/api\/chats\/(\d+)\/scheduled$/),scheduleItem=path.match(/^\/api\/scheduled\/(\d+)(?:\/(send))?$/);
     if(schedulePath){const chat=Number(schedulePath[1]);if(method==='GET'){json(res,200,scheduled.list(uid,chat));return true;}if(method==='POST'){const data=await body(req);json(res,201,scheduled.create(chat,uid,data));return true;}}
@@ -373,6 +398,33 @@ export function messaging({db,uploads,auth,member,broadcast,userById,json,body,t
         db.exec('COMMIT');
       }catch(e){db.exec('ROLLBACK');throw e;}
       const result=rows.map(hydrate);for(const message of result)broadcast(chat,{type:'message',message});json(res,201,result.map(message=>visibleReply(message,uid)));return true;
+    }
+    // Revalidate an already loaded window after losing the event stream.
+    // Only changed rows are hydrated. No chat contents appear in URLs.
+    const delta=path.match(/^\/api\/chats\/(\d+)\/changes$/);
+    if(delta&&method==='POST'){
+      const chat=Number(delta[1]),versions=(await body(req))?.versions;
+      auth(req);member(chat,uid);
+      if(!Array.isArray(versions)||!versions.length||versions.length>1000||
+        versions.some(v=>!Array.isArray(v)||v.length!==2||!Number.isSafeInteger(v[0])||v[0]<1||
+          !Number.isSafeInteger(v[1])||v[1]<-1))
+        throw error(400,'Некорректные версии сообщений');
+      const known=new Map(versions);
+      if(known.size!==versions.length)throw error(400,'Повтор идентификатора сообщения');
+      const rows=db.prepare(`SELECT id,sync_revision FROM messages
+        WHERE chat_id=? AND id>? AND id IN (SELECT value FROM json_each(?)) ORDER BY id`)
+        .all(chat,cutoff(chat,uid),JSON.stringify([...known.keys()]));
+      const updates=[];
+      let more=false;
+      for(const row of rows){
+        const version=known.get(row.id);
+        known.delete(row.id);
+        if(version===row.sync_revision)continue;
+        if(updates.length===50){more=true;continue;}
+        updates.push(visibleHydrate(get(row.id),uid));
+      }
+      res.setHeader('Cache-Control','private, no-store');
+      json(res,200,{updates,removed:[...known.keys()],more});return true;
     }
     // Reconcile old media on reconnect without hydrating hundreds of full messages.
     const mediaState=path.match(/^\/api\/chats\/(\d+)\/media-state$/);
@@ -529,6 +581,7 @@ export function messaging({db,uploads,auth,member,broadcast,userById,json,body,t
     const hidden=cutoff(message.chat_id,uid);
     return message.id<=hidden?null:visibleReply(message,uid,hidden);
   };
+  handle.expireDrafts=drafts.expire;
   handle.cleanupUnused=cleanupUnused;handle.hydrate=hydrate;handle.close=scheduled.close;handle.scheduledTick=scheduled.tick;
   return handle;
 }
