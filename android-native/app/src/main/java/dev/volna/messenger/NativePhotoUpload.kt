@@ -12,8 +12,15 @@ import java.io.RandomAccessFile
 import kotlin.coroutines.coroutineContext
 import kotlin.math.roundToInt
 
-internal const val nativeAttachmentLimit = 20L * 1024 * 1024
-internal const val nativePhotoInputLimit = 30L * 1024 * 1024
+internal const val nativeAttachmentLimitMiB = 100
+internal const val nativeAttachmentLimit = nativeAttachmentLimitMiB * 1024L * 1024
+internal const val nativePhotoInputLimit = nativeAttachmentLimit
+
+internal fun checkNativeUploadSize(length: Long) {
+    require(length > 0) { "Файл пуст" }
+    require(length <= nativeAttachmentLimit) { "Максимальный размер файла — $nativeAttachmentLimitMiB МБ" }
+}
+
 internal const val nativeChatPhotoEdge = 2560
 
 internal data class NativeUploadPayload(val file: File, val name: String, val mime: String, val length: Long)
@@ -49,7 +56,7 @@ internal fun nativeAnimationMime(source: File): String? = RandomAccessFile(sourc
 }
 
 private fun scaleFor(width: Int, height: Int, edge: Int): Float {
-    require(width > 0 && height > 0 && width.toLong() * height <= 100_000_000L) {
+    require(width in 1..65535 && height in 1..65535 && width.toLong() * height <= 220_000_000L) {
         "Не удалось прочитать фото. Попробуйте отправить его как файл."
     }
     return minOf(1f, edge.toFloat() / maxOf(width, height))
@@ -112,11 +119,8 @@ internal fun existingNativePhoto(source: File): File? {
 internal suspend fun nativeUploadPayload(attachment: NativeSelectedAttachment, voice: File? = null): NativeUploadPayload {
     val source = voice ?: File(requireNotNull(attachment.uri.path))
     val length = source.length()
-    require(length > 0) { "Не удалось прочитать вложение" }
-    fun original(mime: String): NativeUploadPayload {
-        require(length <= nativeAttachmentLimit) { "Максимальный размер файла — 20 МБ" }
-        return NativeUploadPayload(source, attachment.name, mime, length)
-    }
+    checkNativeUploadSize(length)
+    fun original(mime: String) = NativeUploadPayload(source, attachment.name, mime, length)
     if (!attachment.optimizePhoto) return original(attachment.mime)
     nativeAnimationMime(source)?.let { return original(it) }
     fun converted(file: File): NativeUploadPayload {
@@ -142,13 +146,24 @@ internal suspend fun nativeUploadPayload(attachment: NativeSelectedAttachment, v
             "png" -> Bitmap.CompressFormat.PNG
             else -> Bitmap.CompressFormat.JPEG
         }
-        fun encode(quality: Int) = temporary.outputStream().use { out ->
-            check(bitmap.compress(format, quality, out)) { "Не удалось обработать фото" }
+        fun encode(image: Bitmap, quality: Int) = temporary.outputStream().buffered(64 * 1024).use { out ->
+            check(image.compress(format, quality, out)) { "Не удалось обработать фото" }
         }
-        encode(if (extension == "jpg") 91 else 94)
+        encode(bitmap, if (extension == "jpg") 86 else 92)
         coroutineContext.ensureActive()
-        if (extension == "jpg" && temporary.length() > 3L * 1024 * 1024) encode(83)
-        require(temporary.length() in 1..nativeAttachmentLimit) { "После обработки фото больше 20 МБ" }
+        // Keep 2560px for normal photos. Only a large JPEG warrants a second
+        // pass. Always resample the decoded pixels, never the first JPEG.
+        if (extension == "jpg" && temporary.length() > 1280L * 1024) {
+            val scale = scaleFor(bitmap.width, bitmap.height, 1920)
+            val compact = if (scale >= 1f) bitmap else Bitmap.createScaledBitmap(
+                bitmap, (bitmap.width * scale).roundToInt().coerceAtLeast(1),
+                (bitmap.height * scale).roundToInt().coerceAtLeast(1), true
+            )
+            try { encode(compact, 81) }
+            finally { if (compact !== bitmap) compact.recycle() }
+            coroutineContext.ensureActive()
+        }
+        checkNativeUploadSize(temporary.length())
         val destination = photoVersion(source, extension)
         check(temporary.renameTo(destination)) { "Не удалось сохранить обработанное фото" }
         return converted(destination)

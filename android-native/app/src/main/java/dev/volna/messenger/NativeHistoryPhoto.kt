@@ -20,6 +20,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import coil.compose.AsyncImage
 import coil.imageLoader
+import coil.memory.MemoryCache
 import coil.request.ImageRequest
 import coil.size.Precision
 import coil.size.Scale
@@ -94,8 +95,27 @@ internal fun NativeHistoryPrefetch(
     }
 }
 
+// Reuse Coil's already oriented preview to lay out a recycled row immediately.
+// Reading a file or its EXIF header on the UI thread would stall scrolling.
 @Composable
-internal fun NativeHistoryPhoto(message: VolnaMessage, token: String, crop: Boolean) {
+internal fun rememberNativePhotoAspect(token: String, message: VolnaMessage): MutableState<Float> {
+    val context = LocalContext.current
+    return remember(token, message.chatId, message.id, message.attachmentId) {
+        val bitmap = if (message.chatId > 0 && message.id > 0)
+            context.imageLoader.memoryCache?.get(MemoryCache.Key(nativeMediaPreviewKey(token, message)))?.bitmap
+        else null
+        mutableFloatStateOf(if (bitmap != null && bitmap.height > 0) bitmap.width.toFloat() / bitmap.height else .75f)
+    }
+}
+
+internal fun nativePhotoAspect(drawable: android.graphics.drawable.Drawable, onAspect: ((Float) -> Unit)?) {
+    if (onAspect != null && drawable.intrinsicWidth > 0 && drawable.intrinsicHeight > 0) {
+        onAspect(drawable.intrinsicWidth.toFloat() / drawable.intrinsicHeight)
+    }
+}
+
+@Composable
+internal fun NativeHistoryPhoto(message: VolnaMessage, token: String, crop: Boolean, onAspect: ((Float) -> Unit)? = null) {
     val context = LocalContext.current
     val motion = LocalMotionEnabled.current
     key(token, message.id, message.attachmentId) {
@@ -127,7 +147,11 @@ internal fun NativeHistoryPhoto(message: VolnaMessage, token: String, crop: Bool
                     model = request, contentDescription = message.attachmentName,
                     modifier = Modifier.fillMaxSize(),
                     contentScale = if (crop) ContentScale.Crop else ContentScale.Fit,
-                    onSuccess = { ready = true }, onError = { error = true }
+                    onSuccess = { result ->
+                        nativePhotoAspect(result.result.drawable, onAspect)
+                        ready = true
+                    },
+                    onError = { error = true }
                 )
             }
             if (error) {

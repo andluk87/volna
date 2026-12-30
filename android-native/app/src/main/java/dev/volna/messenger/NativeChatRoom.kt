@@ -442,7 +442,8 @@ internal fun MessageBubble(message: VolnaMessage, group: List<VolnaMessage>, isM
     val standaloneEmoji = !message.deleted && message.attachmentId == null && message.expressionKind == null && message.emojiEntities.isEmpty() && message.reply == null && message.forwardedName == null && emojiCatalog?.spans(emojiText)?.let { spans -> spans.size == 1 && spans[0].first == emojiText.indices } == true
     val sticker = message.expressionKind == "sticker" || message.attachmentMime == "image/webp" && message.attachmentName.orEmpty().startsWith("Стикер-")
     val visualMedia = !message.deleted && !sticker && group.all { it.attachmentId != null && (it.attachmentMime?.startsWith("image/") == true || it.attachmentMime?.startsWith("video/") == true) }
-    val overlayStamp = visualMedia && group.all { it.text.isBlank() }
+    val photoAspect = if (visualMedia && group.size == 1 && message.attachmentMime?.startsWith("image/") == true)
+        rememberNativePhotoAspect(token, message) else null
     @Composable fun MediaStamp() {
         if (!appearance.timeOnTap || detail || isMine) Box(Modifier.testTag("media-stamp-${message.id}").clickable { if (selectionMode) onSelectGroup() else detail = !detail }.clip(RoundedCornerShape(12.dp)).background(Color.Black.copy(alpha = .42f)).padding(horizontal = 6.dp, vertical = 2.dp)) {
             NativeMessageStamp(group.last(), isMine, peerDelivered, peerRead, !appearance.timeOnTap || detail, edited = group.any { it.edited }, overMedia = true)
@@ -451,7 +452,15 @@ internal fun MessageBubble(message: VolnaMessage, group: List<VolnaMessage>, isM
     BoxWithConstraints(Modifier.fillMaxWidth()) {
     val screenWidth = maxWidth
     val available = screenWidth - 20.dp - (if (selectionMode) 44.dp else 0.dp) - (if (appearance.avatars && showAuthor && !isMine) 36.dp else 0.dp)
-    val maxWidth = (screenWidth * when { visualMedia -> .82f; message.attachmentId != null -> .75f; else -> .90f }).coerceAtMost(available).coerceAtMost(560.dp).coerceAtLeast(80.dp)
+    val widthLimit = (screenWidth * when { visualMedia -> .82f; message.attachmentId != null -> .75f; else -> .90f }).coerceAtMost(available).coerceAtMost(560.dp).coerceAtLeast(80.dp)
+    // Fit the bubble to a single photo. Keep very tall screenshots bounded,
+    // allowing the caption and time to be wider if the image is exceptionally narrow.
+    val ratio = photoAspect?.value ?: (4f / 3f)
+    val photoWidth = if (photoAspect == null) widthLimit
+        else ((screenWidth * 1.24f).coerceAtMost(440.dp) * ratio).coerceIn(1.dp, widthLimit)
+    val maxWidth = photoWidth.coerceAtLeast(140.dp).coerceAtMost(widthLimit)
+    val overlayStamp = visualMedia && group.all { it.text.isBlank() } &&
+        (photoAspect == null || photoWidth >= 100.dp && photoWidth / ratio >= 44.dp)
     val compactText = !standaloneEmoji && message.text.isNotBlank() && message.attachmentId == null && message.reply == null && message.forwardedName == null && !message.deleted && !message.edited && message.reactions.isEmpty() && message.emojiEntities.isEmpty() && group.size == 1 && !(showAuthor && !isMine)
     val minWidth = when {
         message.deleted -> 0.dp
@@ -485,10 +494,13 @@ internal fun MessageBubble(message: VolnaMessage, group: List<VolnaMessage>, isM
                 } }
             } else {
                 if (message.attachmentId != null) when {
-                    message.attachmentMime?.startsWith("image/") == true || message.attachmentMime?.startsWith("video/") == true -> Box(Modifier.fillMaxWidth().testTag("message-media-${message.id}")) {
+                    message.attachmentMime?.startsWith("image/") == true || message.attachmentMime?.startsWith("video/") == true -> Box(
+                        Modifier.width(photoWidth).align(if (isMine) Alignment.End else Alignment.Start).testTag("message-media-${message.id}")
+                    ) {
                         AttachmentThumbnail(message, token, { if (selectionMode) onSelect(message) else onOpenAttachment(message) },
-                            if (sticker) Modifier.fillMaxWidth().height(140.dp) else Modifier.fillMaxWidth().aspectRatio(4f / 3f),
-                            onLongPress = { if (selectionMode) onSelect(message) else { targetId = message.id; menu = true } }, seamless = visualMedia, cropPhoto = false)
+                            if (sticker) Modifier.fillMaxWidth().height(140.dp) else Modifier.fillMaxWidth().aspectRatio(ratio),
+                            onLongPress = { if (selectionMode) onSelect(message) else { targetId = message.id; menu = true } }, seamless = visualMedia, cropPhoto = false,
+                            onPhotoAspect = if (photoAspect == null) null else { value -> photoAspect.value = value })
                         if (overlayStamp) Box(Modifier.align(Alignment.BottomEnd).padding(6.dp)) { MediaStamp() }
                     }
                     nativeIsMusic(message) -> NativeMusicMessage(message,voicePlayback){ if(selectionMode)onSelect(message) else onPlayAudio(message) }

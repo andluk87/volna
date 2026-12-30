@@ -61,15 +61,16 @@ internal fun imageRequest(context: android.content.Context, path: String, token:
 }
 
 @Composable
-fun AttachmentThumbnail(message: VolnaMessage, token: String, onOpen: () -> Unit, modifier: Modifier = Modifier, onLongPress: (() -> Unit)? = null, seamless: Boolean = false, cropPhoto: Boolean = true) {
+fun AttachmentThumbnail(message: VolnaMessage, token: String, onOpen: () -> Unit, modifier: Modifier = Modifier, onLongPress: (() -> Unit)? = null, seamless: Boolean = false, cropPhoto: Boolean = true, onPhotoAspect: ((Float) -> Unit)? = null) {
     val context = LocalContext.current
-    Box(modifier.clip(RoundedCornerShape(if (seamless) 0.dp else 10.dp)).background(Input).combinedClickable(onClick = onOpen, onLongClick = onLongPress), contentAlignment = Alignment.Center) {
+    Box(modifier.clip(RoundedCornerShape(if (seamless) 0.dp else 10.dp)).background(if (onPhotoAspect == null) Input else androidx.compose.ui.graphics.Color.Transparent).combinedClickable(onClick = onOpen, onLongClick = onLongPress), contentAlignment = Alignment.Center) {
         if (message.attachmentMime?.startsWith("image/") == true && message.attachmentId != null &&
             message.id > 0 && message.chatId > 0 && message.expressionKind == null && !message.deleted) {
-            NativeHistoryPhoto(message, token, cropPhoto)
+            NativeHistoryPhoto(message, token, cropPhoto, onPhotoAspect)
         } else if (message.attachmentMime?.startsWith("image/") == true && message.attachmentId != null) AsyncImage(
             model = imageRequest(context, "/api/files/${message.attachmentId}", token), contentDescription = message.attachmentName,
-            contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            contentScale = if (onPhotoAspect == null || cropPhoto) ContentScale.Crop else ContentScale.Fit, modifier = Modifier.fillMaxSize(),
+            onSuccess = { nativePhotoAspect(it.result.drawable, onPhotoAspect) })
         else if (message.attachmentMime?.startsWith("video/") == true && message.attachmentId != null) {
             AsyncImage(imageRequest(context, "/api/files/${message.attachmentId}", token), message.attachmentName, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             Icon(Icons.Outlined.PlayCircleOutline, "Воспроизвести видео", tint = androidx.compose.ui.graphics.Color.White, modifier = Modifier.size(36.dp))

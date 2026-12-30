@@ -11,7 +11,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -94,7 +93,7 @@ class NativeMediaAlbumUiTest {
         val file = File("build/reports/media-album/$name.png").apply { parentFile!!.mkdirs() }
         file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }; bitmap.recycle()
     } }
-    @Test fun cachedHistoryDisplaysPortraitAndLandscapeWithoutCroppingOrNetwork() {
+    @Test fun cachedHistoryFitsBubblesToPortraitAndLandscapeWithoutBarsCroppingOrNetwork() {
         val context = activity.get()
         NativeCredentials.initialize(context)
         val token = "local-history"
@@ -115,14 +114,18 @@ class NativeMediaAlbumUiTest {
             message
         }
         compose.runOnUiThread {
-            context.setContent { VolnaTheme(NativeAppearance(theme = "dark")) {
-                androidx.compose.foundation.layout.Column(Modifier.width(360.dp).background(Ink)) {
-                    rows.forEach { row ->
-                        AttachmentThumbnail(row, token, { opened.add(row.id) },
-                            Modifier.width(320.dp).height(240.dp), cropPhoto = false)
+            context.setContent {
+                val voice = remember { NativeVoicePlayback(context) {} }
+                NativeEmojiProvider { VolnaTheme(NativeAppearance(theme = "dark")) {
+                    androidx.compose.foundation.layout.Column(Modifier.width(360.dp).background(Ink)) {
+                        rows.forEachIndexed { index, row ->
+                            MessageBubble(row, listOf(row), index == 0, true, false, false, false, false,
+                                {}, {}, {}, {}, { _, _, _ -> }, {}, voice, token, { opened.add(it.id) }, false, false, 1,
+                                false, false, {}, {}, {}, false, {}, true)
+                        }
                     }
-                }
-            } }
+                } }
+            }
         }
         compose.waitUntil(10_000) {
             compose.onAllNodesWithContentDescription("view-1.png", useUnmergedTree = true)
@@ -131,13 +134,26 @@ class NativeMediaAlbumUiTest {
         compose.waitUntil(10_000) {
             // The async Coil result posts to the paused Android main looper.
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            val frames = rows.map {
+                compose.onNodeWithTag("message-media-${it.id}", true).getUnclippedBoundsInRoot()
+            }
+            if (kotlin.math.abs(frames.first().height.value - 2 * frames.first().width.value) > 2f ||
+                kotlin.math.abs(frames.last().width.value - 2 * frames.last().height.value) > 2f) return@waitUntil false
             var visible = false
             compose.runOnUiThread {
                 val view = context.findViewById<android.view.ViewGroup>(android.R.id.content).getChildAt(0)
                 val image = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
                 view.draw(Canvas(image))
-                visible = listOf(20, 294).all { y -> image.getPixel(160, y) == 0xFFFFB648.toInt() } &&
-                    listOf(220, 424).all { y -> image.getPixel(160, y) == 0xFF35B79B.toInt() }
+                // The mdpi fixture has one pixel per dp. Check all four edges
+                // inside the visible frame so a fixed 4:3 mat or a crop both fail.
+                visible = frames.all { frame ->
+                    val x = ((frame.left.value + frame.right.value) / 2).toInt()
+                    val y = ((frame.top.value + frame.bottom.value) / 2).toInt()
+                    image.getPixel(frame.left.value.toInt() + 4, y) == 0xFF2F76BC.toInt() &&
+                        image.getPixel(frame.right.value.toInt() - 4, y) == 0xFF2F76BC.toInt() &&
+                        image.getPixel(x, frame.top.value.toInt() + 4) == 0xFFFFB648.toInt() &&
+                        image.getPixel(x, frame.bottom.value.toInt() - 4) == 0xFF35B79B.toInt()
+                }
                 image.recycle()
             }
             visible

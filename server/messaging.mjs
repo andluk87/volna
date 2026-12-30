@@ -5,13 +5,27 @@ import {chatMedia} from './chat-media.mjs';
 import {interactivePayload} from '../shared/interactive.mjs';
 import {readAdminSettings} from './admin-config.mjs';
 import {isEmoji} from '../shared/emoji-text.mjs';
-import {mkdirSync, writeFileSync, readFileSync, unlinkSync} from 'node:fs';
+import {mkdirSync, renameSync, unlinkSync} from 'node:fs';
+import {open, readFile, readdir, stat, unlink} from 'node:fs/promises';
+import {pipeline} from 'node:stream/promises';
+import {photoPreviews} from './photo-previews.mjs';
 import {join} from 'node:path';
 import {randomBytes} from 'node:crypto';
 const error=(status,message)=>Object.assign(new Error(message),{status});
 const emojis=['👍','❤️','😂','🔥','🎉','😢','👏','😍','🤔','😮','🙏','💯','👎','🥰','🤣','😎','😭','🤝','💪','👋','✨','💙','😡','🤗'];
-export function messaging({db,uploads,member,broadcast,userById,json,body,transcriber,expressions=()=>null,serviceMessages=()=>null,onMessage=()=>{},isOnline=()=>false,canSeePresence=()=>false,publish=()=>{}}) {
+export function messaging({db,uploads,auth,member,broadcast,userById,json,body,transcriber,expressions=()=>null,serviceMessages=()=>null,onMessage=()=>{},isOnline=()=>false,canSeePresence=()=>false,publish=()=>{}}) {
   mkdirSync(uploads,{recursive:true});
+  const previews=photoPreviews();
+  // Interrupted processes may leave partial uploads. Never touch a live transfer.
+  async function cleanPartials(){
+    for(const name of await readdir(uploads)){
+      if(!/^\.incoming-[a-f0-9]{48}\.part$/.test(name))continue;
+      const path=join(uploads,name);
+      try{if((await stat(path)).mtimeMs<Date.now()-86400000)await unlink(path);}
+      catch(e){if(e.code!=='ENOENT')console.error('Partial upload cleanup failed',e.code);}
+    }
+  }
+  cleanPartials().catch(e=>console.error('Upload directory check failed',e.code));
   db.exec('CREATE TABLE IF NOT EXISTS chat_visibility(user_id INTEGER NOT NULL REFERENCES users(id),chat_id INTEGER NOT NULL REFERENCES chats(id),hidden_before INTEGER NOT NULL DEFAULT 0,deleted INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(user_id,chat_id))');
   const cutoff=(chat,uid)=>db.prepare('SELECT hidden_before FROM chat_visibility WHERE user_id=? AND chat_id=?').get(uid,chat)?.hidden_before||0;
   const visibleReply=(result,uid,hidden)=>{
@@ -102,6 +116,7 @@ export function messaging({db,uploads,member,broadcast,userById,json,body,transc
       ||db.prepare('SELECT 1 FROM profile_posts WHERE attachment_id=? AND deleted=0').get(id)
       ||db.prepare('SELECT 1 FROM users WHERE avatar_id=?').get(id))return;
     try{unlinkSync(join(uploads,id));}catch(e){if(e.code!=='ENOENT'){console.error('Attachment cleanup failed',e.code);return;}}
+    previews.forget(id);
     db.prepare('UPDATE attachments SET size=0 WHERE id=?').run(id);
   }
   const scheduled=scheduledMessages({db,member,canPublish,isOnline,canSeePresence,releaseDeletedAttachment,publish:(users,event)=>{if(event.scheduledDelivery)broadcast(event.message.chat_id,{type:'message',message:event.message});else publish(users,event);},send:(chat,uid,data,options={})=>{
@@ -130,6 +145,7 @@ export function messaging({db,uploads,member,broadcast,userById,json,body,transc
       }
       try{unlinkSync(join(uploads,file.id));}
       catch(e){if(e.code!=='ENOENT'){db.exec('ROLLBACK TO attachment_cleanup; RELEASE attachment_cleanup');continue;}}
+      previews.forget(file.id);
       db.exec('RELEASE attachment_cleanup');
     }
   };
@@ -156,21 +172,43 @@ export function messaging({db,uploads,member,broadcast,userById,json,body,transc
       name=name.replace(/[\x00-\x1f\x7f/\\]/g,'_').slice(0,180)||'file';
       const given=String(req.headers['content-type']||'').split(';')[0];
       const mime=/^(image\/(png|jpeg|gif|webp)|video\/(mp4|webm)|audio\/(webm|ogg|mpeg|mp4|wav))$/.test(given)?given:'application/octet-stream';
+      const id=randomBytes(24).toString('hex');
+      const partial=join(uploads,'.incoming-'+id+'.part'), target=join(uploads,id);
+      let staged=false, total=0;
       uploadCount++;
       try{
-        let total=0;const chunks=[];
-        for await(const chunk of req){total+=chunk.length;if(total>maxFile)throw error(413,`Максимальный размер файла — ${settings.upload_max_mb} МБ`);chunks.push(chunk);}
+        const sink=await open(partial,'wx',0o600);
+        staged=true;
+        try{
+          // Wait for each write before taking another chunk. No file-sized Buffer.
+          for await(const chunk of req.iterator({destroyOnReturn:false})){
+            total+=chunk.length;
+            if(total>maxFile){
+              req.resume();
+              throw error(413,`Максимальный размер файла — ${settings.upload_max_mb} МБ`);
+            }
+            await sink.writeFile(chunk);
+          }
+        }finally{await sink.close();}
         if(!total)throw error(400,'Файл пуст');
+        if(!req.complete||req.aborted||(Number.isFinite(size)&&size!==total))throw error(400,'Загрузка прервалась');
+        // Keep the quota check and publication together across parallel uploads.
+        auth(req);
         cleanupUnused();
-        if(db.prepare('SELECT admin_blocked FROM users WHERE id=?').get(uid)?.admin_blocked)throw error(403,'Аккаунт заблокирован администратором');
-        const currentSettings=readAdminSettings(db);if(currentSettings.maintenance)throw error(503,currentSettings.maintenance_message);if(total>currentSettings.upload_max_mb*1024*1024)throw error(413,'Превышен новый лимит размера файла');
+        const current=readAdminSettings(db);
+        if(current.maintenance)throw error(503,current.maintenance_message);
+        if(total>current.upload_max_mb*1024*1024)throw error(413,`Максимальный размер файла — ${current.upload_max_mb} МБ`);
         const used=db.prepare('SELECT COALESCE(SUM(size),0) AS size FROM attachments WHERE owner_id=?').get(uid).size;
-        if(used+total>currentSettings.user_storage_mb*1024*1024)throw error(413,`Лимит хранилища аккаунта — ${settings.user_storage_mb} МБ`);
-        const id=randomBytes(24).toString('hex');writeFileSync(join(uploads,id),Buffer.concat(chunks),{flag:'wx',mode:0o600});
+        if(used+total>current.user_storage_mb*1024*1024)throw error(413,`Лимит хранилища аккаунта — ${current.user_storage_mb} МБ`);
+        renameSync(partial,target);
+        staged=false;
         try{db.prepare('INSERT INTO attachments(id,owner_id,name,mime,size,created_at) VALUES(?,?,?,?,?,?)').run(id,uid,name,mime,total,Date.now());}
-        catch(e){unlinkSync(join(uploads,id));throw e;}
+        catch(e){unlinkSync(target);throw e;}
         json(res,201,{id,name,mime,size:total});return true;
-      }finally{uploadCount--;}
+      }finally{
+        uploadCount--;
+        if(staged)await unlink(partial).catch(e=>{if(e.code!=='ENOENT')console.error('Partial upload cleanup failed',e.code);});
+      }
     }
     const discard=path.match(/^\/api\/uploads\/([a-f0-9]{48})\/discard$/);
     if(discard&&method==='POST'){
@@ -178,21 +216,48 @@ export function messaging({db,uploads,member,broadcast,userById,json,body,transc
       if(!file||file.admin_blocked)throw error(404,'Файл не найден');
       if(db.prepare('SELECT 1 FROM scheduled_files WHERE file=?').get(file.id)||db.prepare('SELECT 1 FROM messages WHERE attachment_id=?').get(file.id)||db.prepare('SELECT 1 FROM users WHERE avatar_id=?').get(file.id)||db.prepare('SELECT 1 FROM profile_posts WHERE attachment_id=? AND deleted=0').get(file.id)||expressions()?.fileUsed(file.id))throw error(409,'Файл уже используется');
       try{unlinkSync(join(uploads,file.id));}catch(e){if(e.code!=='ENOENT')throw e;}
+      previews.forget(file.id);
       db.prepare('DELETE FROM attachments WHERE id=?').run(file.id);json(res,200,{ok:true});return true;
     }
     const fileMatch=path.match(/^\/api\/files\/([a-f0-9]{48})$/);
     if(fileMatch&&method==='GET'){
-      const id=fileMatch[1],file=db.prepare('SELECT * FROM attachments WHERE id=?').get(id);
-      const attached=db.prepare('SELECT 1 FROM messages WHERE attachment_id=?').get(id);
-      const accessible=db.prepare('SELECT 1 FROM messages m JOIN members c ON c.chat_id=m.chat_id JOIN chats ch ON ch.id=m.chat_id LEFT JOIN chat_visibility v ON v.chat_id=m.chat_id AND v.user_id=c.user_id WHERE m.attachment_id=? AND m.deleted_at IS NULL AND c.user_id=? AND m.id>COALESCE(v.hidden_before,0) AND ch.admin_deleted=0 AND ch.topic_deleted=0 LIMIT 1').get(id,uid);
-      if(url.searchParams.has('message_id')){const mid=Number(url.searchParams.get('message_id'));if(!Number.isSafeInteger(mid)||mid<1)throw error(400,'Некорректное сообщение');const message=authorized(mid,uid);if(message.deleted_at||message.attachment_id!==id)throw error(404,'Медиа недоступно');}
-      const post=db.prepare('SELECT 1 FROM profile_posts p JOIN users u ON u.id=p.user_id WHERE p.attachment_id=? AND p.deleted=0 AND u.admin_blocked=0 AND (p.archived=0 OR p.user_id=?) LIMIT 1').get(id,uid);
-      const avatar=db.prepare('SELECT 1 FROM users WHERE avatar_id=? AND avatar_hidden=0').get(id);
-      if(expressions()?.blockedFile(id))throw error(404,'Эмодзи заблокирован');
-      const ownUpload=file?.owner_id===uid&&(!attached||db.prepare('SELECT 1 FROM scheduled_files WHERE file=?').get(id));
-      if(!file||file.admin_blocked||(!accessible&&!avatar&&!post&&!expressions()?.fileAccessible(id,uid)&&!ownUpload))throw error(404,'Файл недоступен');
-      let bytes;try{bytes=readFileSync(join(uploads,id));}catch{throw error(404,'Файл отсутствует в хранилище');}
-      res.writeHead(200,{'Content-Type':file.mime,'Content-Length':bytes.length,'Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`,'Cache-Control':'private, no-store','Content-Security-Policy':"default-src 'none'; sandbox"});res.end(bytes);return true;
+      const id=fileMatch[1], path=join(uploads,id);
+      function checkAccess(){
+        const file=db.prepare('SELECT * FROM attachments WHERE id=?').get(id);
+        const attached=db.prepare('SELECT 1 FROM messages WHERE attachment_id=?').get(id);
+        const accessible=db.prepare('SELECT 1 FROM messages m JOIN members c ON c.chat_id=m.chat_id JOIN chats ch ON ch.id=m.chat_id LEFT JOIN chat_visibility v ON v.chat_id=m.chat_id AND v.user_id=c.user_id WHERE m.attachment_id=? AND m.deleted_at IS NULL AND c.user_id=? AND m.id>COALESCE(v.hidden_before,0) AND ch.admin_deleted=0 AND ch.topic_deleted=0 LIMIT 1').get(id,uid);
+        if(url.searchParams.has('message_id')){const mid=Number(url.searchParams.get('message_id'));if(!Number.isSafeInteger(mid)||mid<1)throw error(400,'Некорректное сообщение');const message=authorized(mid,uid);if(message.deleted_at||message.attachment_id!==id)throw error(404,'Медиа недоступно');}
+        const post=db.prepare('SELECT 1 FROM profile_posts p JOIN users u ON u.id=p.user_id WHERE p.attachment_id=? AND p.deleted=0 AND u.admin_blocked=0 AND (p.archived=0 OR p.user_id=?) LIMIT 1').get(id,uid);
+        const avatar=db.prepare('SELECT 1 FROM users WHERE avatar_id=? AND avatar_hidden=0').get(id);
+        if(expressions()?.blockedFile(id))throw error(404,'Эмодзи заблокирован');
+        const ownUpload=file?.owner_id===uid&&(!attached||db.prepare('SELECT 1 FROM scheduled_files WHERE file=?').get(id));
+        if(!file||file.admin_blocked||(!accessible&&!avatar&&!post&&!expressions()?.fileAccessible(id,uid)&&!ownUpload))throw error(404,'Файл недоступен');
+        return file;
+      }
+      const file=checkAccess();
+      const small=url.searchParams.get('preview')==='1' && url.searchParams.has('message_id')
+        ? await previews.get(file,path) : null;
+      if(res.destroyed)return true;
+      let input;
+      try{input=await open(path,'r');}catch{throw error(404,'Файл отсутствует в хранилище');}
+      try{
+        const {size}=await input.stat();
+        if(res.destroyed)return true;
+        // The message or session could have been removed during decoding.
+        auth(req);
+        checkAccess();
+        if(size!==file.size)throw error(404,'Вложение повреждено');
+        const headers={'Cache-Control':'private, no-store','Content-Security-Policy':"default-src 'none'; sandbox"};
+        if(small){
+          res.writeHead(200,{...headers,'Content-Type':small.mime,'Content-Length':small.bytes.length,'X-Volna-Preview':'1'});
+          res.end(small.bytes);
+        }else{
+          res.writeHead(200,{...headers,'Content-Type':file.mime,'Content-Length':size,'Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`});
+          try{await pipeline(input.createReadStream(),res);}
+          catch(e){if(!['ERR_STREAM_PREMATURE_CLOSE','ECONNRESET'].includes(e.code))throw e;}
+        }
+      }finally{await input.close();}
+      return true;
     }
     if(path==='/api/saved'&&method==='POST'){
       const pair='saved:'+uid;db.prepare('INSERT OR IGNORE INTO chats(pair) VALUES(?)').run(pair);const chat=db.prepare('SELECT id FROM chats WHERE pair=?').get(pair);
@@ -289,6 +354,7 @@ export function messaging({db,uploads,member,broadcast,userById,json,body,transc
         if(!row.attachment_id)throw error(400,'В сообщении нет аудио');
         const file=db.prepare('SELECT * FROM attachments WHERE id=?').get(row.attachment_id);
         if(!file||!file.mime.startsWith('audio/')||!file.name.startsWith('Голосовое-'))throw error(400,'Распознавание доступно только для голосовых сообщений');
+        if(file.size>20*1024*1024)throw error(413,'Для распознавания нужна запись до 20 МБ');
         const options=await body(req);member(row.chat_id,uid);
         if(options.force!==undefined&&typeof options.force!=='boolean')throw error(400,'Некорректный режим распознавания');
         const current=get(row.id);if(!current||current.deleted_at)throw error(410,'Сообщение удалено');
@@ -300,7 +366,7 @@ export function messaging({db,uploads,member,broadcast,userById,json,body,transc
           activeTranscriptions++;
           job=(async()=>{
             try{
-              const bytes=readFileSync(join(uploads,file.id));
+              const bytes=await readFile(join(uploads,file.id));
               const transcript=await transcriber({bytes,name:file.name,mime:file.mime});
               const latest=get(row.id);if(!latest||latest.deleted_at)throw error(410,'Сообщение удалено');
               return transcript;

@@ -32,7 +32,30 @@ try{
  const add=app.db.prepare('INSERT INTO attachments(id,owner_id,name,mime,size,created_at) VALUES(?,?,?,?,?,?)');
  const insert=app.db.prepare('INSERT INTO messages(chat_id,sender_id,text,client_id,created_at,attachment_id) VALUES(?,?,?,?,?,?) RETURNING id');
  const rows=[];
+ const checkPreview=process.env.VOLNA_TEST_PREVIEW==='1';
  for(let i=0;i<120;i++){
+  if(checkPreview&&i===119){
+   // A sender on a different device uploads a high-detail camera JPEG.
+   const large=await page.evaluate(()=>{
+    const canvas=document.createElement('canvas');canvas.width=2304;canvas.height=1536;
+    const g=canvas.getContext('2d'),pixels=g.createImageData(canvas.width,canvas.height);
+    let sample=123;
+    for(let n=0;n<pixels.data.length;n+=4){
+     sample=(Math.imul(sample,1664525)+1013904223)>>>0;
+     const v=sample>>>24;
+     pixels.data.set([v,v,255-v,255],n);
+    }
+    g.putImageData(pixels,0,0);
+    return canvas.toDataURL('image/jpeg',.88).split(',')[1];
+   });
+   const headers={Authorization:'Bearer '+bob.token};
+   const file=await (await fetch(api+'/api/uploads',{method:'POST',headers:{...headers,'Content-Type':'image/jpeg','X-File-Name':'phone.jpg'},body:Buffer.from(large,'base64')})).json();
+   assert.ok(file.size>192*1024);
+   const sent=await (await fetch(api+'/api/chats/'+c.id+'/messages',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({client_id:crypto.randomUUID(),attachment_id:file.id})})).json();
+   assert.ok(sent.id);
+   rows.push({...sent,file:file.id,bytes:file.size});
+   continue;
+  }
   const id=crypto.randomUUID().replaceAll('-','')+'f'.repeat(16),data=Buffer.from(samples[i%3],'base64');
   await writeFile(dir+'/uploads/'+id,data);
   add.run(id,bob.user.id,'view-'+i+'.jpg','image/jpeg',data.length,Date.now());
@@ -69,6 +92,18 @@ try{
  if(process.env.VOLNA_MEDIA_SHOTS)await page.screenshot({path:process.env.VOLNA_MEDIA_SHOTS+'/history.png'});
  // Both a warm original and a downsized preview may serve the same history tile.
  const initialSize=await last.evaluate(img=>img.naturalWidth);
+ if(checkPreview){
+  const photo=rows.at(-1),requests=()=>gets.filter(url=>url.pathname.endsWith(photo.file));
+  assert.equal(initialSize,960);
+  assert.deepEqual(requests().map(url=>url.searchParams.get('preview')),['1']);
+  const size=await last.evaluate(async img=>(await (await fetch(img.src)).blob()).size);
+  assert.ok(size<photo.bytes/2);
+  await last.click();
+  await page.waitForFunction(()=>document.querySelector('.media-transform img')?.naturalWidth===2304);
+  assert.deepEqual(requests().map(url=>url.searchParams.get('preview')),['1',null]);
+  assert.deepEqual(errors,[]);
+  console.log('PASS Windows received thumbnail and opened full image',size,photo.bytes);
+ }else{
  assert.ok(initialSize>=1000);
 
  await page.keyboard.press('Escape');
@@ -115,4 +150,5 @@ try{
  assert.ok(await page.locator('.messages .windows-history-photo img').count()<16,'offscreen images released');
  assert.deepEqual(errors,[]);
  console.log('PASS Windows image history, viewport anchoring, no repeated downloads or album echo, ordered uploads.');
+ }
 }finally{await browser?.close();await vite?.close();await app.close();await rm(dir,{recursive:true,force:true});}

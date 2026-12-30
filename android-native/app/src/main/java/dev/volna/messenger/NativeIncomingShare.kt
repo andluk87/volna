@@ -58,24 +58,25 @@ internal suspend fun prepareIncomingShare(context: Context, share: NativeIncomin
     val parent = File(context.cacheDir, "incoming-shares").apply { mkdirs() }
     val directory = java.nio.file.Files.createTempDirectory(parent.toPath(), "share-").toFile()
     try {
-        val files = selectedAttachments(context.contentResolver, share.uris).mapIndexed { index, attachment ->
+        val files = selectedAttachments(context.contentResolver, share.uris, photos = true).mapIndexed { index, attachment ->
             coroutineContext.ensureActive()
             val name = attachment.name.replace(Regex("[\\\\/\\x00-\\x1f]"), "_").trim().trim('.').take(120).ifBlank { "Вложение" }
             val destination = File(directory, "$index-$name")
             context.contentResolver.openInputStream(attachment.uri)?.use { input ->
                 destination.outputStream().use { output ->
-                    val buffer = ByteArray(8192); var total = 0L
+                    val buffer = ByteArray(64 * 1024); var total = 0L
                     while (true) {
                         coroutineContext.ensureActive()
                         val count = input.read(buffer)
                         if (count < 0) break
                         total += count
-                        require(total <= 20L * 1024 * 1024) { "$name: максимальный размер — 20 МБ" }
+                        require(total <= nativeAttachmentLimit) { "$name: максимальный размер — $nativeAttachmentLimitMiB МБ" }
                         output.write(buffer, 0, count)
                     }
                 }
             } ?: error("Не удалось открыть $name. Повторите «Поделиться» из исходного приложения.")
-            attachment.copy(uri = Uri.fromFile(destination), name = name)
+            require(destination.length() > 0) { "$name: файл пуст" }
+            attachment.copy(uri = Uri.fromFile(destination), name = name, size = destination.length())
         }
         NativePreparedShare(files, directory)
     } catch (problem: Exception) { directory.deleteRecursively(); throw problem }

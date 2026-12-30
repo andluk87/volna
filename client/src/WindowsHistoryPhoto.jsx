@@ -2,7 +2,7 @@ import React,{useEffect,useRef,useState} from 'react';
 import {Icon} from './ui';
 import {rememberPreview} from './windows-photo-preview';
 import {mediaCache,mediaPreviews} from './media-repository.mjs';
-import {loadWindowsMedia} from './windows-media-loader';
+import {loadWindowsHistory} from './windows-media-loader';
 import {uploadSize} from './upload-transport.mjs';
 import './windows-history-photo.css';
 
@@ -72,7 +72,7 @@ export default function WindowsHistoryPhoto({file,messageId,token,open}){
   const start=async()=>{
    try{
     promote.current=null;
-    const blob=mediaPreviews.get(context,token)||await loadWindowsMedia(context,token,controller.signal,attempt?0:priorityRef.current);
+    const blob=mediaPreviews.get(context,token)||await loadWindowsHistory(context,token,controller.signal,attempt?0:priorityRef.current,attempt>0);
     if(controller.signal.aborted)return;
     url=URL.createObjectURL(blob);
     const cached=sizes.get(blob);

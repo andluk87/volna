@@ -1,3 +1,4 @@
+import {windowsMediaQueue} from '../client/src/windows-media-queue.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {setImmediate as tick} from 'node:timers/promises';
@@ -64,4 +65,55 @@ test('Cancelling an album stops queueing and settles both in-flight uploads befo
  const album=uploadWindowsAlbum(files,c.signal,async raw=>{await tick();settled.push(raw.id);return raw;},()=>{});
  c.abort();await assert.rejects(album,{name:'AbortError'});
  assert.deepEqual(settled,[1,2]);assert.equal(files[2].uploaded,undefined);
+});
+
+const photo={id:'photo',messageId:17,mime:'image/jpeg',size:192*1024};
+function downloads(read){
+ const previews=new MediaCache(100),originals=new MediaCache(100,previews);
+ return {...windowsMediaQueue(read,originals,previews),originals,previews};
+}
+test('Windows fetches one preview per message and only saves the full original',async()=>{
+ const small=new Blob(['thumbnail']),requests=[];
+ const queue=downloads(async(id,token,signal,messageId,preview)=>{
+  requests.push([id,token,messageId,preview]);
+  return {blob:preview?small:blob,preview};
+ });
+ const near=queue.history(photo,'me',null,2),tile=queue.history(photo,'me',null,1);
+ assert.equal(await near,small);assert.equal(await tile,small);
+ assert.equal(queue.originals.get(photo,'me'),undefined);
+ assert.equal(await queue.history(photo,'me'),small);
+ assert.equal(await queue.load({...photo,message:{id:17}},'me',null,0),blob);
+ assert.equal(await queue.history(photo,'me'),blob);
+ assert.deepEqual(requests,[['photo','me',17,true],['photo','me',17,false]]);
+ queue.clear('me',17);
+ assert.equal(queue.originals.get(photo,'me'),undefined);
+ assert.equal(queue.previews.get(photo,'me'),undefined);
+});
+test('Windows reuses full responses from older servers, skips preview for small or animated GIFs and on retry',async()=>{
+ const requested=[];
+ const queue=downloads(async(id,token,signal,messageId,preview)=>{
+  requested.push(preview);return {blob,preview:false};
+ });
+ assert.equal(await queue.history(photo,'me'),blob);
+ assert.equal(await queue.load(photo,'me'),blob);
+ assert.equal(queue.previews.get(photo,'me'),undefined);
+ await queue.history({...photo,size:photo.size-1,messageId:18},'me');
+ await queue.history({...photo,mime:'image/gif',messageId:19},'me');
+ await queue.history({...photo,messageId:20},'me',null,0,true);
+ assert.deepEqual(requested,[true,false,false,false]);
+});
+test('Windows cancels both variants on deletion and never converts a thumbnail into a download',async()=>{
+ const requests=[];
+ const queue=downloads((id,token,signal,messageId,preview)=>new Promise(resolve=>{
+  requests.push({signal,resolve,preview});
+ }));
+ const history=queue.history(photo,'me'),viewer=queue.load(photo,'me');
+ await tick();assert.equal(requests.length,2);
+ queue.clear('me',17);
+ await Promise.all([history,viewer].map(p=>assert.rejects(p,{name:'AbortError'})));
+ requests.forEach(r=>{assert.equal(r.signal.aborted,true);r.resolve({blob,preview:r.preview});});
+ await tick();assert.equal(queue.previews.bytes,0);assert.equal(queue.originals.bytes,0);
+ const incorrect=downloads(async()=>({blob,preview:true}));
+ await assert.rejects(incorrect.load(photo,'me'),/оригинал/);
+ assert.equal(incorrect.originals.get(photo,'me'),undefined);
 });

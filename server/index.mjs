@@ -126,7 +126,7 @@ export function createApp({ pushSender, callLogOptions={}, callDebugOptions={}, 
   usernameService=usernames({db,body,json,userById,publish,uploads});
   const handlePosts=profilePosts({db,auth,body,json,userById,publish});
   let expressionService;
-  const handleMessaging = messaging({db,uploads,member,broadcast,userById,json,body,transcriber,expressions:()=>expressionService,serviceMessages:()=>loginCodeService,onMessage:row=>diagnosticBot?.message(row),isOnline:id=>presenceService.online(id),canSeePresence:(uid,id)=>contactService?.canSeePresence(uid,id)||false,publish});
+  const handleMessaging = messaging({db,uploads,auth,member,broadcast,userById,json,body,transcriber,expressions:()=>expressionService,serviceMessages:()=>loginCodeService,onMessage:row=>diagnosticBot?.message(row),isOnline:id=>presenceService.online(id),canSeePresence:(uid,id)=>contactService?.canSeePresence(uid,id)||false,publish});
   expressionService=expressions({db,uploads,body,json,member,publish});
   handleMessaging.cleanupUnused();
   const handleCommunities = communities({db,member,broadcast,publish,json,body,userById,hydrate:handleMessaging.hydrate,online:id=>presenceService?.online(id)||false});
@@ -152,13 +152,16 @@ export function createApp({ pushSender, callLogOptions={}, callDebugOptions={}, 
     for (const list of streams.values()) for (const res of list) if (res.sessionExpires < now) res.end();
   }, 30000); cleanup.unref();
   const server = http.createServer(async (req, res) => {
+    if (req.method === 'POST' && req.url?.split('?')[0] === '/api/uploads') {
+      req.setTimeout(120000, () => { if (!req.complete) req.destroy(); });
+    }
     res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Cache-Control', 'no-store');
     try {
       const origin = req.headers.origin;
       if (origin && !origins.includes(origin)) throw fail(403, 'Источник запроса не разрешён');
       if (origin) { res.setHeader('Access-Control-Allow-Origin', origin); res.setHeader('Access-Control-Allow-Credentials','true'); res.setHeader('Vary', 'Origin'); }
       res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-File-Name, X-Volna-Call-Diagnostics');
-      res.setHeader('Access-Control-Expose-Headers','Retry-After');
+      res.setHeader('Access-Control-Expose-Headers','Retry-After, X-Volna-Preview');
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
       if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
       const url = new URL(req.url, 'http://local'); const path = url.pathname; const method = req.method;
@@ -270,7 +273,8 @@ export function createApp({ pushSender, callLogOptions={}, callDebugOptions={}, 
       throw fail(404, 'Не найдено');
     } catch(e) {if(e.status===429&&!res.headersSent){e.retry_at=e.retry_at||Date.now()+60000;res.setHeader('Retry-After',String(Math.max(1,Math.ceil((e.retry_at-Date.now())/1000))));}const callPath=req.url?.split('?')[0]||'';if(callPath==='/api/calls/diagnostics'&&!res.volnaViewer)callLog.write('call.diagnostics_rejected',{http_status:e.status||500,reason:'diagnostics_request_rejected_before_auth'});if(callPath.startsWith('/api/calls/')&&!callPath.endsWith('/diagnostics'))callLog.write('call.request_failed',{call_id:callPath.match(/^\/api\/calls\/([a-f0-9]{32})(?:\/|$)/)?.[1],operation:callPath.split('/').at(-1)?.replace(/[^a-z-]/g,'').slice(0,32),user_id:res.volnaViewer,http_status:e.status||500,reason:['STALE_CALL_VERSION','CALL_ANSWERED_ELSEWHERE'].includes(e.code)?e.code:e.status===409?'state_conflict':e.status===404?'call_or_peer_unavailable':e.status===403?'forbidden':e.status===401?'unauthorized':e.status===400?'invalid_request':'request_failed'}); if(req.aborted&&e.code==='ECONNRESET'&&req.method==='POST'&&req.url?.split('?')[0]==='/api/uploads')return; if (!e.status) console.error(e); if (!res.headersSent) json(res, e.status || 500, { error: e.status ? e.message : 'Ошибка сервера', ...(e.status&&e.code?{code:e.code}:{}),...(e.status&&e.retry_at?{retry_at:e.retry_at,server_time:Date.now()}:{}),...(e.status&&e.suggestions?{suggestions:e.suggestions}:{}) }); else res.end(); }
   });
-  server.requestTimeout = 120000; server.headersTimeout = 15000;
+  // Allow a 100 MiB upload on slow mobile links. Bound inactivity separately.
+  server.requestTimeout = 30 * 60 * 1000; server.headersTimeout = 15000;
   return { server, adminServer:adminService.server, db, push:pushService, close: async () => { await adminService.close();callService.close();contactService.close();presenceService.close();handleMessaging.close();clearInterval(cleanup);await pushService.close(); for (const list of streams.values()) for (const res of list) res.end(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); db.close();callLog.write('server.stopped');callLog.close(); } };
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

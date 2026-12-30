@@ -1,3 +1,4 @@
+import {maxFileBytes,maxFileMiB} from './file-limits.mjs';
 import {retryAfterMs} from '../../shared/retry-after.mjs';
 import {DEMO_TOKEN,demoRequest,demoEvents,demoBlob,demoUpload} from './demo-api.mjs';
 import {uploadTransport} from './upload-transport.mjs';
@@ -31,15 +32,26 @@ export function messageId(){
 }
 export async function uploadFile(file,token,signal,onProgress){
   if(token===DEMO_TOKEN)return demoUpload(file);
-  if(file.size>20*1024*1024)throw Error('Максимальный размер файла — 20 МБ');
+  if(file.size>maxFileBytes)throw Error('Максимальный размер файла — '+maxFileMiB+' МБ');
   const res=await sessionFetch(API+'/api/uploads',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':file.type||'application/octet-stream','X-File-Name':encodeURIComponent(file.name)},body:file,signal},onProgress?uploadTransport(onProgress):undefined);
   const value=await res.json();if(!res.ok)throw Object.assign(new Error(value.error||'Ошибка загрузки'),{status:res.status});return value;
 }
 const localVoiceBlobs=new Map();
 export function seedVoiceBlob(id,token,blob){const key=token+'/'+id;localVoiceBlobs.set(key,blob);while(localVoiceBlobs.size>8)localVoiceBlobs.delete(localVoiceBlobs.keys().next().value);}
 export async function fileBlob(id,token,signal,messageId=null){
- const local=localVoiceBlobs.get(token+'/'+id);if(local)return local;
-  if(token===DEMO_TOKEN)return demoBlob(id,signal);
-  const res=await sessionFetch(API+'/api/files/'+id+(messageId?'?message_id='+messageId:''),{headers:{Authorization:'Bearer '+token},signal});
-  if(!res.ok){const value=await res.json();throw Object.assign(new Error(value.error||'Файл недоступен'),{status:res.status});}return res.blob();
+ return (await fileTransfer(id,token,signal,messageId)).blob;
+}
+// A legacy server may ignore preview=1 and return the original. Never put
+// a thumbnail in the save/share path, nor request an old server's file twice.
+export async function fileTransfer(id,token,signal,messageId=null,preview=false){
+ const local=localVoiceBlobs.get(token+'/'+id);
+ if(local)return {blob:local,preview:false};
+ if(token===DEMO_TOKEN)return {blob:await demoBlob(id,signal),preview:false};
+ const query=messageId?'?message_id='+messageId+(preview?'&preview=1':''):'';
+ const res=await sessionFetch(API+'/api/files/'+id+query,{headers:{Authorization:'Bearer '+token},signal});
+ if(!res.ok){
+  const value=await res.json().catch(()=>({}));
+  throw Object.assign(new Error(value.error||'Файл недоступен'),{status:res.status});
+ }
+ return {blob:await res.blob(),preview:res.headers.get('X-Volna-Preview')==='1'};
 }

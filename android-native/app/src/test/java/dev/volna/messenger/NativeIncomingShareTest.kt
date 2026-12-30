@@ -57,7 +57,7 @@ class NativeIncomingShareTest {
         val source = File(context.cacheDir, "provider-original.txt").apply { writeText("Текст из другого приложения") }
         val provider = object : ContentProvider() {
             override fun onCreate() = true
-            override fun getType(uri: Uri) = "text/plain"
+            override fun getType(uri: Uri) = if (uri.lastPathSegment == "photo") "image/jpeg" else "text/plain"
             override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor =
                 MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)).apply { addRow(arrayOf<Any>("../example.txt", source.length())) }
             override fun openFile(uri: Uri, mode: String) = ParcelFileDescriptor.open(source, ParcelFileDescriptor.MODE_READ_ONLY)
@@ -68,11 +68,15 @@ class NativeIncomingShareTest {
         provider.attachInfo(context, android.content.pm.ProviderInfo().apply { authority = "sharefixture" })
         ShadowContentResolver.registerProviderInternal("sharefixture", provider)
         val share = NativeIncomingShare.parse(Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, Uri.parse("content://sharefixture/file")))!!
-        val prepared = prepareIncomingShare(context, share)
+        val photo = Uri.parse("content://sharefixture/photo")
+        val prepared = prepareIncomingShare(context, share.copy(uris = share.uris + photo))
         try {
-            val file = File(prepared.files.single().uri.path!!)
+            val file = File(prepared.files.first().uri.path!!)
+            assertFalse(prepared.files.first().optimizePhoto)
+            assertTrue(prepared.files.last().optimizePhoto)
+            assertFalse(selectedAttachments(context.contentResolver, listOf(photo)).single().optimizePhoto)
             assertEquals(prepared.directory!!.canonicalFile, file.canonicalFile.parentFile)
-            assertEquals("text/plain", prepared.files.single().mime)
+            assertEquals("text/plain", prepared.files.first().mime)
             source.delete() // The sender can revoke access now; preview/send use our private copy.
             assertEquals("Текст из другого приложения", file.readText())
         } finally { prepared.directory?.deleteRecursively() }

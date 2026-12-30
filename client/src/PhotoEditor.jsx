@@ -1,3 +1,4 @@
+import {maxFileBytes,maxFileMiB} from './file-limits.mjs';
 import Dialog from './Dialog';
 import {isAnimatedPhoto,preparePhoto,windowsPhotos} from './prepare-photo.mjs';
 import {WINDOWS_PHOTO_EDGE} from './windows-photo.mjs';
@@ -27,7 +28,7 @@ export default function PhotoEditor({file,onReady,onClose}){
   setBusy(true);setError('');
   try{
    if(!compressed){
-    if(file.size>20*1024*1024)throw Error('Оригинал больше 20 МБ');
+    if(file.size>maxFileBytes)throw Error('Оригинал больше '+maxFileMiB+' МБ');
     onReady(file);return;
    }
    onReady(await preparePhoto(file,rotation));

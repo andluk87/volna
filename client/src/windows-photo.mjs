@@ -1,6 +1,6 @@
+import {maxFileBytes,maxFileMiB} from './file-limits.mjs';
 export const WINDOWS_PHOTO_EDGE=2560;
 const maxPixels=50_000_000;
-const maxUpload=20*1024*1024;
 const invalid='Не удалось прочитать фото. Можно отправить оригинал файлом.';
 
 function checkDimensions(width,height){
@@ -112,7 +112,7 @@ export async function renderWindowsPhoto(file,rotation,format,canvas){
  }finally{bitmap.close();}
  try{
   const blob=await encodePhoto(canvas,format,file.size);
-  if(blob.size>maxUpload)throw Error('После обработки фото больше 20 МБ');
+  if(blob.size>maxFileBytes)throw Error('После обработки фото больше '+maxFileMiB+' МБ');
   const ext={'image/jpeg':'jpg','image/png':'png','image/webp':'webp'}[blob.type];
   if(!ext)throw Error('Не удалось сохранить фото');
   return new File([blob],(file.name.replace(/\.[^.]+$/,'')||'Фото')+'.'+ext,{type:blob.type});

@@ -65,7 +65,6 @@ internal fun NativeAttachmentComposer(batch: NativeAttachmentBatch, busy: Boolea
     var caption by remember(batch.clientId) { mutableStateOf(batch.initialCaption) }
     var asFile by remember(batch.clientId) { mutableStateOf(false) }
     val canChoose = batch.caption == null && batch.files.any { it.optimizePhoto }
-    val withinLimit = batch.files.none { it.size > nativeAttachmentLimit }
     AlertDialog(onDismissRequest = { if (!busy) onDismiss() }, title = { NativeText(if (batch.voiceFile != null) "Голосовое не отправлено" else if (batch.files.size == 1) "Отправить вложение" else "Отправить ${batch.files.size} вложений") }, text = {
         Column {
             if (batch.voiceFile != null) NativeText("Запись сохранена на устройстве. Повторите отправку, когда появится сеть.", color = Muted, fontSize = 13.sp)
@@ -77,13 +76,14 @@ internal fun NativeAttachmentComposer(batch: NativeAttachmentBatch, busy: Boolea
                     }
                 }
             }
-            if (canChoose && withinLimit) {
+            if (canChoose) {
                 Row(Modifier.fillMaxWidth().toggleable(value = asFile, enabled = !busy, onValueChange = { asFile = it })
                     .padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(asFile, onCheckedChange = null, enabled = !busy)
                     NativeText("Отправить без сжатия", Modifier.padding(start = 8.dp), color = TextMain, fontSize = 14.sp)
                 }
-            } else if (canChoose) NativeText("Фото больше 20 МБ будут сжаты", color = Muted, fontSize = 12.sp)
+            }
+            if (batch.voiceFile == null) NativeText("До $nativeAttachmentLimitMiB МБ на файл", color = Muted, fontSize = 12.sp)
             if (batch.voiceFile == null) NativeOutlinedTextField(caption, { caption = it.take(4000) }, label = { NativeText("Подпись (необязательно)") }, maxLines = 4,
                 enabled = !busy && batch.caption == null, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
             if (busy) NativeText(status.ifBlank { "Отправляем…" }, color = Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))

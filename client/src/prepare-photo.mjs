@@ -1,3 +1,4 @@
+import {maxFileBytes,maxFileMiB} from './file-limits.mjs';
 import {inspectWindowsPhoto,renderWindowsPhoto} from './windows-photo.mjs';
 
 export const windowsPhotos=()=>typeof window!=='undefined'&&window.volnaDesktop?.platform==='win32';
@@ -26,7 +27,7 @@ async function renderInWorker(file,rotation,format){
 async function prepareWindowsPhoto(file,rotation){
  const {format,animated}=await inspectWindowsPhoto(file);
  if(animated){
-  if(file.size>20*1024*1024)throw Error('Анимация больше 20 МБ');
+  if(file.size>maxFileBytes)throw Error('Анимация больше '+maxFileMiB+' МБ');
   return file;
  }
  // Only retry on missing worker/canvas support. Do not retry corrupt or

@@ -1,8 +1,9 @@
-import {fileBlob} from './api';
-import {mediaCache} from './media-repository.mjs';
-import {mediaQueue} from './media-queue.mjs';
+import {fileTransfer} from './api';
+import {mediaCache,mediaPreviews} from './media-repository.mjs';
+import {windowsMediaQueue} from './windows-media-queue.mjs';
 
-const queue=mediaQueue((file,token,signal)=>fileBlob(file.id,token,signal,file.message?.id||file.messageId),mediaCache);
+const queue=windowsMediaQueue(fileTransfer,mediaCache,mediaPreviews);
+export const loadWindowsHistory=queue.history;
 export const loadWindowsMedia=queue.load;
 
 // Only bind locally uploaded bytes after a server confirmation for this message.
