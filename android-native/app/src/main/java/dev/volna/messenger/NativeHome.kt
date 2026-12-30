@@ -66,6 +66,8 @@ internal fun ChatListScreen(
     var searchOpen by rememberSaveable(user?.id) { mutableStateOf(false) }
     var filter by rememberSaveable(user?.id) { mutableStateOf("all") }
     var menu by remember { mutableStateOf(false) }
+    var storyComposer by remember(user?.id, token) { mutableStateOf(false) }
+    val storiesVisible = tab == "chats" && filter != "archived" && !searchOpen && query.isBlank() && token.isNotBlank()
     var drawerOpen by rememberSaveable { mutableStateOf(false) }
     BackHandler(drawerOpen) { drawerOpen = false }
     var settings by remember { mutableStateOf("") }
@@ -139,6 +141,9 @@ internal fun ChatListScreen(
                 "calls" -> NativeCallHistoryScreen(user?.id ?: 0, token, api, cache, chats, onCall, onVideo, { tab = "contacts" })
                 "profile" -> NativeSettingsScreen(user, token, appearance, headerHeight, onOpenProfile, onAppearance, onScanQr, onSavedMessages, { settings = it }, { accountsOpen = true }, onAppearanceChange, { tab = "contacts" })
                 else -> Column(Modifier.fillMaxSize()) {
+                    if (storiesVisible && user != null) key(user.id, token) {
+                        NativeStoryStrip(user, chats, token, api, storyComposer) { storyComposer = it }
+                    }
                     if(searchOpen||query.isNotBlank())NativeSearchField(query,onQuery,"Поиск чатов",compact=true,requestFocus=searchOpen)
                     if(query.trim().length>=2)NativeGlobalSearch(query,token,api,chats,people,onSelect,onStartChat,onSearchMessage)
                     else Box(Modifier.weight(1f)) {
@@ -157,6 +162,9 @@ internal fun ChatListScreen(
             Column(Modifier.weight(1f)) {
                 NativeText(when (tab) { "contacts" -> "Контакты"; "calls" -> "Звонки"; "profile" -> "Настройки"; "account" -> "Профиль"; else -> if(filter=="archived")"Архив" else "VLN" }, fontSize = 20.sp, lineHeight = 24.sp, letterSpacing = 0.sp, fontWeight = FontWeight.Medium, color = TextMain)
                 if (tab == "chats" && error.isNotBlank()) NativeText("Ожидание сети…", fontSize = 12.sp, color = Muted)
+            }
+            if (storiesVisible && user != null) IconButton(onClick = { storyComposer = true }) {
+                Icon(Icons.Outlined.AddAPhoto, "Опубликовать историю", tint = TextMain)
             }
             if(tab=="chats")IconButton(onClick={searchOpen=!searchOpen;if(!searchOpen)onQuery("")}){Icon(Icons.Outlined.Search,"Поиск чатов",tint=TextMain)}
             if (tab == "profile") IconButton(onClick = { user?.id?.let(onOpenProfile) }, enabled = user != null) { Icon(Icons.Outlined.Edit, "Редактировать профиль", tint = Accent) }

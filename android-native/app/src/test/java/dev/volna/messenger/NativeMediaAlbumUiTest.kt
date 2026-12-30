@@ -74,16 +74,18 @@ class NativeMediaAlbumUiTest {
         compose.runOnUiThread { activity.get().setContent {
             val context = LocalContext.current
             val voice = remember { NativeVoicePlayback(context) {} }
-            NativeEmojiProvider { VolnaTheme(NativeAppearance(theme = if (dark) "dark" else "light", timeOnTap = timeOnTap)) {
-                Box(Modifier.width(360.dp).background(Ink).padding(vertical = 8.dp)) {
-                    MessageBubble(messages.first(), messages, own, true, false, false, false, false,
-                        {}, {}, {}, {}, { _, _, _ -> }, {}, voice, "", { opened.add(it.id) }, false, false, 1,
-                        false, false, {}, {}, {}, false, {}, true)
-                }
-            } }
+            NativeSpoilerScope("", messages.first().chatId) {
+                NativeEmojiProvider { VolnaTheme(NativeAppearance(theme = if (dark) "dark" else "light", timeOnTap = timeOnTap)) {
+                    Box(Modifier.width(360.dp).background(Ink).padding(vertical = 8.dp)) {
+                        MessageBubble(messages.first(), messages, own, true, false, false, false, false,
+                            {}, {}, {}, {}, { _, _, _ -> }, {}, voice, "", { opened.add(it.id) }, false, false, 1,
+                            false, false, {}, {}, {}, false, {}, true)
+                    }
+                } }
+            }
         } }
         compose.waitForIdle()
-        compose.waitUntil(5000) { loaded.size >= messages.size }
+        compose.waitUntil(5000) { loaded.size >= messages.count { !it.mediaSpoiler } }
         compose.waitForIdle()
     }
     private fun screenshot(name: String) { compose.runOnUiThread {
@@ -162,6 +164,40 @@ class NativeMediaAlbumUiTest {
         compose.onNodeWithContentDescription("view-0.png", useUnmergedTree = true).performTouchInput { click() }
         compose.runOnIdle { assertEquals(listOf(10L), opened) }
         screenshot("cached-history-fit")
+    }
+
+    @Test fun mixedSpoilersRevealOnlyTheTappedTileBeforeOpeningIt() {
+        content(photos.mapIndexed { i, photo -> photo.copy(
+            mediaSpoiler = i != 3,
+            attachmentMime = if (i == 1) "video/mp4" else "image/jpeg",
+            albumOrder = 3 - i
+        ) }, own = false)
+        val hero = compose.onNodeWithTag("album-item-13", true).getUnclippedBoundsInRoot()
+        assertTrue(hero.width > compose.onNodeWithTag("album-item-10", true).getUnclippedBoundsInRoot().width)
+        compose.onNodeWithTag("media-spoiler-11", true).assertIsDisplayed()
+        compose.onNodeWithTag("media-spoiler-10", true).assertIsDisplayed()
+        assertTrue(loaded.single().endsWith(photos[3].attachmentId!!))
+        screenshot("spoilers-mixed")
+        compose.onNodeWithTag("album-item-11").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("media-spoiler-11", true).assertDoesNotExist()
+        compose.waitUntil(5000) { loaded.size == 2 }
+        compose.onNodeWithTag("media-spoiler-10", true).assertIsDisplayed()
+        assertTrue(loaded.any { it.endsWith(photos[1].attachmentId!!) })
+        compose.runOnIdle { assertTrue(opened.isEmpty()) }
+        compose.onNodeWithTag("album-item-11").performClick()
+        compose.runOnIdle { assertEquals(listOf(11L), opened) }
+    }
+
+    @Test fun singleSpoilerStartsHiddenForAuthorToo() {
+        content(listOf(photos.first().copy(mediaSpoiler = true)))
+        compose.onNodeWithTag("media-spoiler-10", true).assertIsDisplayed()
+        assertTrue(loaded.isEmpty())
+        compose.onNodeWithContentDescription("Показать скрытое вложение").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("media-spoiler-10", true).assertDoesNotExist()
+        compose.waitUntil(5000) { loaded.size == 1 }
+        compose.runOnIdle { assertTrue(opened.isEmpty()) }
     }
 
     @Test fun fourPhotosUseHeroAndThreeThumbnailsWithOneOverlaidStamp() {

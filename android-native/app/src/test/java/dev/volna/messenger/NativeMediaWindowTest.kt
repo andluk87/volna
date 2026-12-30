@@ -23,6 +23,65 @@ class NativeMediaWindowTest {
   val repo=NativeMediaWindow(first,listOf(first,second,other),"test",NativeApi("https://example.invalid"),scopeAlbum=true){_,_->NativeMediaPage(listOf(first,second),null,null,false,false)}
   assertEquals(listOf(1L,2L),repo.items.map{it.id});repo.load();repo.update(other);assertEquals(listOf(1L,2L),repo.items.map{it.id});assertTrue(repo.complete)
  }
+ @Test fun liveMaskSurvivesOlderPageAndSelectedItemFollowsAlbumReorder() = runBlocking {
+  val first = message(7).copy(albumId = "album", albumOrder = 2)
+  val second = message(9, mime = "video/mp4").copy(albumId = "album", albumOrder = 1)
+  lateinit var window: NativeMediaWindow
+  window = NativeMediaWindow(first, listOf(first, message(8), second), "test", NativeApi("https://example.invalid")) { _, _ ->
+   window.update(first.copy(mediaSpoiler = true))
+   NativeMediaPage(listOf(first, message(8), second), "before", "after", true, true)
+  }
+  window.load()
+  assertTrue(window.current!!.mediaSpoiler)
+  assertEquals(listOf(9L, 8L, 7L), window.items.map { it.id })
+  assertEquals("before", window.before)
+  assertEquals("after", window.after)
+  window.update(second.copy(albumOrder = 3))
+  assertEquals(7L, window.selected)
+  assertEquals(0, window.index)
+  assertEquals(listOf(7L, 8L, 9L), window.items.map { it.id })
+ }
+
+ @Test fun accessRevokedWhilePageLoadsCannotResurrectMedia() = runBlocking {
+  lateinit var window: NativeMediaWindow
+  window = NativeMediaWindow(message(1), emptyList(), "test", NativeApi("https://example.invalid")) { _, _ ->
+   window.deny()
+   NativeMediaPage(listOf(message(1)), null, null, false, false)
+  }
+  window.load()
+  window.update(message(2))
+  assertTrue(window.denied)
+  assertTrue(window.items.isEmpty())
+ }
+
+ @Test fun hiddenPhotosAreNeverSpeculativelyFetchedByViewerOrHistory() {
+  val photos = (1L..5L).map { message(it).copy(attachmentSize = 1024, mediaSpoiler = it == 2L || it == 4L) }
+  assertTrue(nativeViewerNeighbors(photos, 2).isEmpty())
+  val rows = photos.map { NativeChatEvent(listOf(it)) }
+  assertEquals(listOf(1L, 5L), nativeUpcomingPhotos(rows, 2, 2).map { it.id })
+ }
+
+ @Test fun revealsDoNotCrossAttachmentsOrChatsAndLiveEditsRevokeThem() {
+  val mask = NativeSpoilers()
+  val original = message(9).copy(mediaSpoiler = true)
+  assertTrue(mask.hidden(original))
+  mask.reveal(original)
+  assertFalse(mask.hidden(original))
+  assertTrue(mask.hidden(original.copy(attachmentId = "other")))
+  assertTrue(mask.hidden(original.copy(chatId = 2)))
+  assertTrue(mask.hidden(original.copy(id = 10)))
+  mask.update(original.copy(mediaSpoiler = false))
+  assertFalse(mask.hidden(original))
+  mask.update(original)
+  assertTrue(mask.hidden(original.copy(mediaSpoiler = false)))
+  mask.reveal(original)
+  mask.update(original.copy(deleted = true, attachmentId = null))
+  assertTrue(mask.hidden(original))
+  mask.reveal(original)
+  mask.reset()
+  assertTrue(mask.hidden(original))
+ }
+
  @Test fun panBoundsPreventPortraitImagesFromBeingDraggedIntoBlankSpace() {
   assertEquals(0f,nativePanLimit(400f,800f,.25f,2f).x,.01f);assertEquals(400f,nativePanLimit(400f,800f,.25f,2f).y,.01f)
  }

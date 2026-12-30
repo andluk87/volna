@@ -323,7 +323,54 @@ function App({demo=false}){
   }
   if(rows.length&&!forumFeed.current)request(`/chats/${id}/delivered`,token,{message_id:rows.at(-1).id}).catch(handleError);
  }
- handlers.current={refreshMessages,refreshChats,handleError,closeActive};
+ const mediaSync=useRef(null);
+ // A reconnect only reloads one history page. Revalidate media from older
+ // pages too, without downloading any thumbnails or replacing message text.
+ async function refreshMediaState(signal){
+  if(!desktop||!activeRef.current)return;
+  const run=mediaSync.current={touched:new Set()},revision=epoch.current,chat=activeRef.current;
+  const groups=new Map();
+  for(const row of [focused,mediaPreview?.file?.message,...(mediaPreview?.gallery||[]).map(f=>f.message),...pins,...messages]){
+   if(!row?.chat_id||!row.id||row.deleted_at||row.expression||!(/^(image|video)\//.test(row.attachment?.mime)))continue;
+   if(!groups.has(row.chat_id))groups.set(row.chat_id,new Map());
+   groups.get(row.chat_id).set(row.id,row);
+  }
+  const stale=()=>signal.aborted||revision!==epoch.current||chat!==activeRef.current||mediaSync.current!==run;
+  for(const [id,byId] of groups){
+   const ids=[...byId.keys()];
+   for(let start=0;start<ids.length;start+=1000){
+    if(stale())return;
+    const batch=ids.slice(start,start+1000);
+    const data=await request('/chats/'+id+'/media-state',token,{message_ids:batch},signal).catch(()=>null);
+    if(stale())return;
+    if(!Array.isArray(data)||!data.every(s=>Number.isSafeInteger(s?.id)&&[0,1].includes(s.media_spoiler)))continue;
+    const state=new Map(data.map(row=>[row.id,row])),updates=new Map();
+    for(const mid of batch){
+     if(run.touched.has(mid))continue;
+     const m=byId.get(mid),next=state.get(mid);
+     if(next&&next.media_spoiler===m.media_spoiler&&next.album_order===m.album_order)continue;
+     const message=next?{...m,...next}:{...m,deleted_at:'removed',attachment:null};
+     updates.set(mid,message);
+     window.dispatchEvent(new CustomEvent('volna-media-event',{detail:{type:'message-update',message}}));
+    }
+    if(!updates.size)continue;
+    const patch=m=>{
+     const update=updates.get(m?.id);
+     if(!update||run.touched.has(m.id))return m;
+     if(update.deleted_at)return null;
+     return {...m,media_spoiler:update.media_spoiler,album_order:update.album_order};
+    };
+    const apply=rows=>rows.map(patch).filter(Boolean);
+    setMessages(apply);setPins(apply);setFocused(patch);
+    setMediaPreview(value=>{
+     const original=value?.file?.message,update=updates.get(original?.id||value?.file?.messageId);
+     if(!update||run.touched.has(update.id))return value;
+     return update.deleted_at||update.media_spoiler&&!original?.media_spoiler?null:value;
+    });
+   }
+  }
+ }
+ handlers.current={refreshMessages,refreshChats,handleError,closeActive,refreshMediaState};
  useEffect(()=>{
   if(!jumpTarget||jumpTarget.chat!==active)return;
   const element=document.getElementById('message-'+jumpTarget.id);if(!element)return;
@@ -362,9 +409,16 @@ function App({demo=false}){
  useWindowTitle({chats,chat,token,desktopNotifications});
  useEffect(()=>{if(!token)return;const controller=new AbortController();request('/me',token,undefined,controller.signal).then(user=>{setMe(user);}).catch(handleError);return()=>controller.abort();},[token,handleError]);
  useEffect(()=>{if(!token)return;const controller=new AbortController();
- const sync=()=>{handlers.current.refreshChats().catch(handleError);handlers.current.refreshMessages().catch(handleError);};
+ const sync=()=>{handlers.current.refreshMediaState(controller.signal);handlers.current.refreshChats().catch(handleError);handlers.current.refreshMessages().catch(handleError);};
   const owner=userRef.current;
-  events(token,controller.signal,event=>{if(controller.signal.aborted||owner!==userRef.current)return;window.dispatchEvent(new CustomEvent('volna-media-event',{detail:event}));if(event.type==='stories')return;if(event.type==='emoji_pack.updated'){window.dispatchEvent(new Event('volna-emoji-packs-updated'));return;}if(event.type==='emoji_asset.unavailable'){clearEmojiCache();handlers.current.refreshMessages().catch(handleError);return;}if(event.type==='scheduled'){setScheduledRevision(v=>v+1);return;}if(event.type==='folders-update'){window.dispatchEvent(new Event('volna-folders-updated'));return;}if(event.call_history)window.dispatchEvent(new Event('volna-call-history-updated'));if(event.type==='history-cleared'){if(forumFeed.current)setMessages(rows=>rows.filter(m=>m.chat_id!==event.chat_id));if(event.chat_id===activeRef.current){if(event.deleted)handlers.current.closeActive();else{epoch.current++;historyWindow.current=false;setNewer(false);setOlder(false);setLoading(false);setJumpTarget(null);setMessages([]);setPins([]);handlers.current.refreshMessages().catch(handleError);}}window.dispatchEvent(new Event('volna-call-history-updated'));}if(event.type==='contacts'){window.dispatchEvent(new Event('volna-contacts-updated'));}if(event.type==='ready'){sync();request('/me',token).then(setMe).catch(handleError);return;}if(event.type==='profile'){setProfileRevision(v=>v+1);request('/me',token).then(setMe).catch(handleError);}if(event.type==='removed'&&forumFeed.current)setMessages(rows=>rows.filter(m=>m.chat_id!==event.chat_id));if(event.type==='removed'&&event.chat_id===activeRef.current){handlers.current.closeActive();setError('Доступ к сообществу закрыт');}if(event.type==='message'&&userRef.current&&event.message.sender_id!==userRef.current){request(`/chats/${event.message.chat_id}/delivered`,token,{message_id:event.message.id}).catch(handleError);if(event.notify!==false&&!chatPreferences.current.find(c=>c.id===event.message.chat_id)?.muted)notifyDesktopMessage({...event.message,silent:event.silent?1:event.message.silent},userRef.current,{chat:chatPreferences.current.find(c=>c.id===event.message.chat_id)});if(!window.volnaDesktop&&event.notify!==false&&document.visibilityState==='visible'){const preview=event.message.text||event.message.attachment?.name||'Новое вложение';setNotice(`${event.message.sender_name||'Новое сообщение'}: ${preview}`.slice(0,120));}}if(event.type==='message-update'&&event.reaction?.active&&event.reaction.user_id!==userRef.current&&event.message?.sender_id===userRef.current&&event.notify!==false)notifyDesktopMessage({...event.message,text:event.reaction.emoji+' на ваше сообщение'},userRef.current,{reaction:true,chat:chatPreferences.current.find(c=>c.id===event.message.chat_id)});if(['message','read'].includes(event.type))setTopicsRevision(v=>v+1);if(event.type==='topics'){setTopicsRevision(v=>v+1);if(forumFeed.current&&event.topic_event==='topic.deleted')setMessages(rows=>rows.filter(m=>m.chat_id!==event.topic_id));}if(event.type==='community')setCommunityRevision(v=>v+1);handlers.current.refreshChats().catch(handleError);
+  events(token,controller.signal,event=>{if(controller.signal.aborted||owner!==userRef.current)return;
+   if(event.message){
+    const m=event.message;
+    mediaSync.current?.touched.add(m.id);
+    if(m.deleted_at||m.media_spoiler)setMediaPreview(v=>v&&(v.file.message?.id||v.file.messageId)===m.id&&
+     (m.deleted_at||!v.file.message?.media_spoiler)?null:v);
+   }
+   window.dispatchEvent(new CustomEvent('volna-media-event',{detail:event}));if(event.type==='stories'||event.type==='story-seen')return;if(event.type==='emoji_pack.updated'){window.dispatchEvent(new Event('volna-emoji-packs-updated'));return;}if(event.type==='emoji_asset.unavailable'){clearEmojiCache();handlers.current.refreshMessages().catch(handleError);return;}if(event.type==='scheduled'){setScheduledRevision(v=>v+1);return;}if(event.type==='folders-update'){window.dispatchEvent(new Event('volna-folders-updated'));return;}if(event.call_history)window.dispatchEvent(new Event('volna-call-history-updated'));if(event.type==='history-cleared'){if(forumFeed.current)setMessages(rows=>rows.filter(m=>m.chat_id!==event.chat_id));if(event.chat_id===activeRef.current){if(event.deleted)handlers.current.closeActive();else{epoch.current++;historyWindow.current=false;setNewer(false);setOlder(false);setLoading(false);setJumpTarget(null);setMessages([]);setPins([]);handlers.current.refreshMessages().catch(handleError);}}window.dispatchEvent(new Event('volna-call-history-updated'));}if(event.type==='contacts'){window.dispatchEvent(new Event('volna-contacts-updated'));}if(event.type==='ready'){sync();request('/me',token).then(setMe).catch(handleError);return;}if(event.type==='profile'){setProfileRevision(v=>v+1);request('/me',token).then(setMe).catch(handleError);}if(event.type==='removed'&&forumFeed.current)setMessages(rows=>rows.filter(m=>m.chat_id!==event.chat_id));if(event.type==='removed'&&event.chat_id===activeRef.current){handlers.current.closeActive();setError('Доступ к сообществу закрыт');}if(event.type==='message'&&userRef.current&&event.message.sender_id!==userRef.current){request(`/chats/${event.message.chat_id}/delivered`,token,{message_id:event.message.id}).catch(handleError);if(event.notify!==false&&!chatPreferences.current.find(c=>c.id===event.message.chat_id)?.muted)notifyDesktopMessage({...event.message,silent:event.silent?1:event.message.silent},userRef.current,{chat:chatPreferences.current.find(c=>c.id===event.message.chat_id)});if(!window.volnaDesktop&&event.notify!==false&&document.visibilityState==='visible'){const preview=event.message.text||event.message.attachment?.name||'Новое вложение';setNotice(`${event.message.sender_name||'Новое сообщение'}: ${preview}`.slice(0,120));}}if(event.type==='message-update'&&event.reaction?.active&&event.reaction.user_id!==userRef.current&&event.message?.sender_id===userRef.current&&event.notify!==false)notifyDesktopMessage({...event.message,text:event.reaction.emoji+' на ваше сообщение'},userRef.current,{reaction:true,chat:chatPreferences.current.find(c=>c.id===event.message.chat_id)});if(['message','read'].includes(event.type))setTopicsRevision(v=>v+1);if(event.type==='topics'){setTopicsRevision(v=>v+1);if(forumFeed.current&&event.topic_event==='topic.deleted')setMessages(rows=>rows.filter(m=>m.chat_id!==event.topic_id));}if(event.type==='community')setCommunityRevision(v=>v+1);handlers.current.refreshChats().catch(handleError);
    if(historyWindow.current&&event.message?.id>historyEnd.current){
     if(event.type==='message-update'&&event.message.chat_id===activeRef.current)handlers.current.refreshMessages().catch(handleError);
     return;
@@ -945,6 +999,7 @@ function App({demo=false}){
  <WindowsMediaEditMenu key={draft.edit.id} message={messages.find(m=>m.id===draft.edit.id)||draft.edit}
   token={token} disabled={busy||uploading} onError={setError} onSaved={(rows,notice)=>{
    if(activeRef.current!==draft.edit.chat_id||me.id!==userRef.current)return;
+   for(const row of rows)mediaSync.current?.touched.add(row.id);
    setMessages(current=>merge(current,rows));
    if(draft.text===(draft.edit.text||'')&&JSON.stringify(draft.entities||[])===JSON.stringify(draft.edit.emoji_entities||[]))changeDraft({edit:null});
    setNotice(notice||'Порядок вложений изменён');
@@ -1004,7 +1059,7 @@ function App({demo=false}){
  }}/>}
  {forward&&<div className="modal-backdrop"><section role="dialog" aria-modal="true" aria-label="Переслать сообщение" className="modal"><header><h2>Переслать сообщение</h2><button aria-label="Закрыть пересылку" onClick={()=>setForward(null)}>×</button></header><p>{forward.messages?'Сообщений: '+forward.messages.length:forward.message.text||forward.message.attachment?.name}</p><div className="forward-targets">{chats.filter(c=>c.can_send!==0).map(c=><button key={c.id} disabled={busy} onClick={()=>forwardTo(c.id)}><Avatar name={c.saved?'☆':c.name} id={c.peer_id} src={c.avatar_url} token={token}/>{c.name}</button>)}</div></section></div>}
  {quoteEditor&&<ReplyQuoteDialog key={quoteEditor.message.id} message={quoteEditor.message} initial={quoteEditor.message.quote} chats={chats} onClose={()=>setQuoteEditor(null)} onApply={fragment=>{if(active!==quoteEditor.chat)select(quoteEditor.chat);setDrafts(all=>({...all,[quoteEditor.chat]:{...originalDraft(all[quoteEditor.chat]),reply:{...quoteEditor.message,quote:fragment},edit:null}}));setQuoteEditor(null);composerInput.current?.focus();}} onRemove={()=>{setDrafts(all=>({...all,[quoteEditor.chat]:{...(all[quoteEditor.chat]||blank()),reply:null}}));setQuoteEditor(null);}} onShow={async()=>{const m=quoteEditor.message;setQuoteEditor(null);if(m.chat_id!==activeRef.current)await select(m.chat_id,{anchor:m.id});else await jump(m);}} onMove={async(id,fragment)=>{const origin=quoteEditor;setDrafts(all=>({...all,[origin.chat]:{...(all[origin.chat]||blank()),reply:null},[id]:{...originalDraft(all[id]),reply:{...origin.message,quote:fragment},edit:null}}));setQuoteEditor(null);await select(id);}}/>}
- {focused&&<div className="modal-backdrop"><section role="dialog" aria-modal="true" aria-label="Просмотр сообщения" className="modal"><header><h2>Сообщение</h2><button aria-label="Закрыть просмотр" onClick={()=>setFocused(null)}>×</button></header><small>{new Date(focused.created_at).toLocaleString('ru-RU')}</small><p>{focused.deleted_at?'Сообщение удалено':focused.text}</p>{focused.attachment&&<Attachment spoiler={focused.media_spoiler} file={focused.attachment} token={token}/>}<footer>{!focused.deleted_at&&canSend&&<button onClick={()=>{quote(focused);setFocused(null);}}><Icon name="reply"/>Ответить</button>}</footer></section></div>}
+ {focused&&<div className="modal-backdrop"><section role="dialog" aria-modal="true" aria-label="Просмотр сообщения" className="modal"><header><h2>Сообщение</h2><button aria-label="Закрыть просмотр" onClick={()=>setFocused(null)}>×</button></header><small>{new Date(focused.created_at).toLocaleString('ru-RU')}</small><p>{focused.deleted_at?'Сообщение удалено':focused.text}</p>{focused.attachment&&<Attachment spoiler={focused.media_spoiler} messageId={focused.id} gallery={[{...focused.attachment,message:focused}]} file={focused.attachment} token={token}/>}<footer>{!focused.deleted_at&&canSend&&<button onClick={()=>{quote(focused);setFocused(null);}}><Icon name="reply"/>Ответить</button>}</footer></section></div>}
  {deleting&&<div className="modal-backdrop"><section role="dialog" aria-modal="true" aria-label="Удалить сообщение" className="modal"><h2>Удалить сообщение у всех?</h2><p>Вместо него останется отметка об удалении. Пересланные копии сохранятся.</p><footer><button onClick={()=>setDeleting(null)}>Отмена</button><button className="danger" onClick={async()=>{const targets=deleting.selection||[deleting];for(const m of targets)await action(m,'delete',{});setSelectedIds(new Set());setDeleting(null);}}>Удалить</button></footer></section></div>}
  {mediaPreview&&<PhotoViewer key={mediaPreview.viewerSession} {...mediaPreview} token={token} onClose={()=>setMediaPreview(value=>value===mediaPreview?null:value)}/>}
  </main></PhotoActionsContext.Provider>;

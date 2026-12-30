@@ -53,6 +53,9 @@ function installStories(db){
    CREATE TABLE IF NOT EXISTS story_files(
     file TEXT PRIMARY KEY REFERENCES attachments(id) ON DELETE CASCADE,
     story_id INTEGER NOT NULL UNIQUE REFERENCES profile_posts(id) ON DELETE CASCADE);`);
+  if(!db.prepare('PRAGMA table_info(story_recipients)').all().some(column=>column.name==='seen_at')){
+   db.exec('ALTER TABLE story_recipients ADD COLUMN seen_at INTEGER');
+  }
  });
 }
 
@@ -135,7 +138,8 @@ function stories({db,uploads,auth,body,json,publish}){
    const incoming=db.prepare(`${visibleRows}
     AND p.id IN (SELECT story_id FROM story_recipients WHERE user_id=?)
     ORDER BY p.id DESC LIMIT 200`).all(now,uid,uid,uid);
-   json(res,200,[...own,...incoming].map(serialize));
+   const seen=new Set(db.prepare('SELECT story_id FROM story_recipients WHERE user_id=? AND seen_at IS NOT NULL').all(uid).map(r=>r.story_id));
+   json(res,200,[...own,...incoming].map(row=>({...serialize(row),seen:row.user_id===uid||seen.has(row.id)})));
    return true;
   }
   if(url.pathname==='/api/stories'&&req.method==='POST'){
@@ -144,7 +148,18 @@ function stories({db,uploads,auth,body,json,publish}){
    const row=db.prepare(visibleRows+' AND p.id=?').get(Date.now(),uid,uid,result.id);
    if(!row)throw fail(404,'История недоступна');
    if(result.created)publish([uid,...data.recipients],{type:'stories',user_id:uid});
-   json(res,result.created?201:200,serialize(row));return true;
+   json(res,result.created?201:200,{...serialize(row),seen:true});return true;
+  }
+  const view=url.pathname.match(/^\/api\/stories\/(\d+)\/seen$/);
+  if(view&&req.method==='POST'){
+   await body(req);auth(req);
+   const id=Number(view[1]),now=Date.now();
+   if(!Number.isSafeInteger(id)||id<1||!db.prepare(visibleRows+' AND p.id=?').get(now,uid,uid,id))
+    throw fail(404,'История недоступна');
+   const result=db.prepare('UPDATE story_recipients SET seen_at=? WHERE story_id=? AND user_id=? AND seen_at IS NULL').run(now,id,uid);
+   // A user's other sessions need this state. Do not send read receipts to authors or peers.
+   if(result.changes)publish([uid],{type:'story-seen',user_id:uid,story_id:id});
+   json(res,200,{ok:true});return true;
   }
   const match=url.pathname.match(/^\/api\/stories\/(\d+)\/delete$/);
   if(match&&req.method==='POST'){

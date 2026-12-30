@@ -43,3 +43,21 @@ internal fun nativeMergeHistory(
     val overlap = current.indexOfFirst { it.id == fresh.first().id }
     return if (overlap < 1) fresh else (current.take(overlap) + fresh).takeLast(1000)
 }
+
+internal data class NativeMediaState(val hidden: Boolean, val order: Int?)
+
+// Only apply metadata to the exact rows that were requested. A newer event,
+// edit or deletion can arrive while a reconnect request is still in flight.
+internal fun nativeReconcileMedia(
+    current: VolnaMessage, requested: Map<Long, VolnaMessage>, state: Map<Long, NativeMediaState>
+): VolnaMessage {
+    if (requested[current.id] !== current) return current
+    // The server omits attachments that are now deleted, blocked or outside
+    // this user's visible history. Drop the stale file reference entirely.
+    val info = state[current.id] ?: return current.copy(
+        mediaSpoiler = true, attachmentId = null, attachmentName = null, attachmentMime = null,
+        attachmentSize = 0, albumId = null, albumOrder = null
+    )
+    return if (current.mediaSpoiler == info.hidden && current.albumOrder == info.order) current
+        else current.copy(mediaSpoiler = info.hidden, albumOrder = info.order)
+}

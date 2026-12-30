@@ -29,6 +29,7 @@ internal object NativeAttachmentOutbox {
         val manifest = File(folder, "batch.json")
         if (manifest.isFile) return read(folder, batch.account).also {
             check(it.chatId == batch.chatId)
+            batch.mediaSpoiler = it.mediaSpoiler
             batch.uploads.putAll(it.uploads)
         }.files
         try {
@@ -65,7 +66,7 @@ internal object NativeAttachmentOutbox {
         if (batch.voiceFile != null) return NativeVoiceOutbox.save(batch)
         val folder = directory(context, batch)
         val row = JSONObject().put("account", batch.account).put("chat", batch.chatId)
-            .put("caption", batch.caption.orEmpty()).put("reply", batch.replyId)
+            .put("caption", batch.caption.orEmpty()).put("spoiler", batch.mediaSpoiler).put("reply", batch.replyId)
             .put("files", JSONArray(batch.files.mapIndexed { index, file ->
                 JSONObject().put("name", file.name).put("mime", file.mime)
                     .put("optimize", file.optimizePhoto).put("upload", batch.uploads[index])
@@ -97,6 +98,7 @@ internal object NativeAttachmentOutbox {
         return NativeAttachmentBatch(row.getLong("chat"), files, caption, row.optLong("reply").takeIf { it > 0 },
             {}, clientId = folder.name, account = account).also { batch ->
             batch.caption = caption
+            batch.mediaSpoiler = row.optBoolean("spoiler")
             files.indices.forEach { index ->
                 val file = rows.getJSONObject(index)
                 if (!file.isNull("upload")) batch.uploads[index] = file.getString("upload")

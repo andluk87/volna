@@ -37,7 +37,7 @@ data class VolnaChat(
     val muted: Boolean = false,
     val pinned: Boolean = false,
     val role: String = "member", val canSend: Boolean = true, val memberCount: Int = 0,
-    val avatarUrl: String? = null, val lastId: Long = 0, val lastSenderId: Long = 0, val peerOnline: Boolean = false, val parentId: Long = 0, val topicClosed: Boolean = false, val isContact: Boolean = false, val manualUnread: Boolean = false, val peerLastSeen: Long = 0, val topicsEnabled: Boolean = false, val topicTitle: String = "", val topicIcon: String = "", val parentName: String = "", val lastCall: Boolean = false, val lastCallIncoming: Boolean = false
+    val avatarUrl: String? = null, val lastId: Long = 0, val lastSenderId: Long = 0, val peerOnline: Boolean = false, val parentId: Long = 0, val topicClosed: Boolean = false, val isContact: Boolean = false, val manualUnread: Boolean = false, val peerLastSeen: Long = 0, val topicsEnabled: Boolean = false, val topicTitle: String = "", val topicIcon: String = "", val parentName: String = "", val lastCall: Boolean = false, val lastCallIncoming: Boolean = false, val isBot: Boolean = false
 )
 data class VolnaReaction(val emoji: String, val userId: Long, val name: String, val avatarUrl: String? = null)
 data class VolnaReply(val id: Long, val name: String, val text: String, val deleted: Boolean, val canJump: Boolean = true)
@@ -59,7 +59,8 @@ data class VolnaMessage(
     val forwardedName: String? = null,
     val attachmentSize: Long = 0, val albumId: String? = null, val chatId: Long = 0,
     val expressionKind: String? = null, val expressionId: String? = null,
-    val emojiEntities: List<NativeEmojiEntity> = emptyList(), val topicName: String = "", val clientId: String? = null
+    val emojiEntities: List<NativeEmojiEntity> = emptyList(), val topicName: String = "", val clientId: String? = null,
+    val mediaSpoiler: Boolean = false, val albumOrder: Int? = null
 )
 data class VolnaSession(val token: String, val user: VolnaUser, val refreshToken: String = "")
 internal class NativeApiException(val status: Int, message: String, val errorCode: String = "", val retryAt: Long = 0, val serverTime: Long = 0) : IllegalStateException(message)
@@ -238,7 +239,8 @@ class NativeApi(baseUrl: String, requestTimeoutSeconds:Long=0) {
                     (if (row.isNull("last_text")) "" else row.optString("last_text")), (if (row.isNull("last_at")) "" else row.optString("last_at")), row.optInt("unread"),
                     row.optInt("saved") == 1, row.optLong("peer_id"), row.optLong("peer_read"), row.optLong("peer_delivered", row.optLong("peer_read")),
                     row.optString("kind", "direct"), row.optInt("archived") == 1, row.optInt("muted") == 1, row.optInt("pinned") == 1,
-                    row.optString("role", "member"), row.optInt("can_send", 1) == 1, row.optInt("member_count"), nullableText(row, "avatar_url"), row.optLong("last_id"), row.optLong("last_sender_id"), row.optBoolean("peer_online"), row.optLong("parent_id"), row.optInt("topic_closed")==1, row.optBoolean("is_contact"), row.optInt("manual_unread") == 1, row.optLong("peer_last_seen"), row.optInt("topics_enabled")==1, row.optString("topic_name"),row.optString("topic_icon"),nullableText(row,"parent_name").orEmpty(), row.optJSONObject("last_call") != null, row.optJSONObject("last_call")?.optBoolean("incoming") == true)
+                    row.optString("role", "member"), row.optInt("can_send", 1) == 1, row.optInt("member_count"), nullableText(row, "avatar_url"), row.optLong("last_id"), row.optLong("last_sender_id"), row.optBoolean("peer_online"), row.optLong("parent_id"), row.optInt("topic_closed")==1, row.optBoolean("is_contact"), row.optInt("manual_unread") == 1, row.optLong("peer_last_seen"), row.optInt("topics_enabled")==1, row.optString("topic_name"),row.optString("topic_icon"),nullableText(row,"parent_name").orEmpty(), row.optJSONObject("last_call") != null, row.optJSONObject("last_call")?.optBoolean("incoming") == true,
+            isBot = row.optInt("is_bot") == 1 || row.optBoolean("is_bot"))
             }
         }
     }
@@ -276,8 +278,9 @@ class NativeApi(baseUrl: String, requestTimeoutSeconds:Long=0) {
         }
     }
 
-    fun send(token: String, chatId: Long, text: String, replyTo: Long? = null, attachmentId: String? = null, clientId: String = UUID.randomUUID().toString().replace("-", ""), emojiEntities: List<NativeEmojiEntity> = emptyList(), expressionId: String? = null): VolnaMessage {
+    fun send(token: String, chatId: Long, text: String, replyTo: Long? = null, attachmentId: String? = null, clientId: String = UUID.randomUUID().toString().replace("-", ""), emojiEntities: List<NativeEmojiEntity> = emptyList(), expressionId: String? = null, mediaSpoiler: Boolean = false): VolnaMessage {
         val body = JSONObject().put("text", text).put("client_id", clientId)
+        if (mediaSpoiler) body.put("media_spoiler", true)
         if (replyTo != null) body.put("reply_to", replyTo)
         if (attachmentId != null) body.put("attachment_id", attachmentId)
         if (expressionId != null) body.put("expression_id", expressionId)
@@ -287,9 +290,10 @@ class NativeApi(baseUrl: String, requestTimeoutSeconds:Long=0) {
         return parseMessage(result)
     }
 
-    fun sendAlbum(token: String, chatId: Long, attachmentIds: List<String>, text: String, replyTo: Long?, clientId: String): List<VolnaMessage> {
+    fun sendAlbum(token: String, chatId: Long, attachmentIds: List<String>, text: String, replyTo: Long?, clientId: String, mediaSpoiler: Boolean = false): List<VolnaMessage> {
         require(attachmentIds.size in 2..10) { "Альбом: от 2 до 10 фото или видео" }
         val body = JSONObject().put("attachment_ids", JSONArray(attachmentIds)).put("text", text).put("client_id", clientId)
+        if (mediaSpoiler) body.put("media_spoiler", true)
         if (replyTo != null) body.put("reply_to", replyTo)
         val request = Request.Builder().url("$base/api/chats/$chatId/album").header("Authorization", "Bearer $token")
             .header("Accept", "application/json").post(body.toString().toRequestBody(jsonType)).build()
@@ -299,6 +303,26 @@ class NativeApi(baseUrl: String, requestTimeoutSeconds:Long=0) {
             val rows = JSONArray(textBody)
             return (0 until rows.length()).map { parseMessage(rows.getJSONObject(it)) }
         }
+    }
+
+    internal fun stories(token: String): List<NativeStory> = parseNativeStories(arrayCall("/stories", token))
+    internal fun publishStory(token: String, data: JSONObject): Long = call("/stories", "POST", token, data).getLong("id")
+    internal fun seeStory(token: String, id: Long) { call("/stories/$id/seen", "POST", token) }
+    internal fun deleteStory(token: String, id: Long) { call("/stories/$id/delete", "POST", token) }
+
+    internal fun mediaState(token: String, chat: Long, ids: Collection<Long>): Map<Long, NativeMediaState> {
+        if (ids.isEmpty()) return emptyMap()
+        val rows = arrayCall("/chats/$chat/media-state", token, JSONObject().put("message_ids", JSONArray(ids)))
+        return (0 until rows.length()).associate { index ->
+            val row = rows.getJSONObject(index)
+            row.getLong("id") to NativeMediaState(row.getInt("media_spoiler") == 1,
+                row.optInt("album_order", -1).takeIf { it in 0..9 })
+        }
+    }
+
+    internal fun setMediaSpoiler(token: String, id: Long, hidden: Boolean): List<VolnaMessage> {
+        val rows = arrayCall("/messages/$id/media-spoiler", token, JSONObject().put("hidden", hidden))
+        return (0 until rows.length()).map { parseMessage(rows.getJSONObject(it)) }
     }
 
     fun updateMessage(token: String, id: Long, text: String) = parseMessage(call("/messages/$id/edit", "POST", token, JSONObject().put("text", text)))
@@ -472,8 +496,10 @@ class NativeApi(baseUrl: String, requestTimeoutSeconds:Long=0) {
         (0 until rows.length()).map { i -> val row = rows.getJSONObject(i); VolnaDeviceSession(row.getString("id"), row.optString("label"), row.optBoolean("current"), row.optLong("last_seen"), row.getLong("expires")) }
     }
     fun revokeSession(token: String, id: String) { require(id == "others" || id.matches(Regex("[a-f0-9]{64}"))); call("/sessions/$id/revoke", "POST", token) }
-    private fun arrayCall(path: String, token: String): JSONArray {
-        http.newCall(Request.Builder().url("$base/api$path").header("Authorization", "Bearer $token").build()).execute().use { response ->
+    private fun arrayCall(path: String, token: String, post: JSONObject? = null): JSONArray {
+        val builder = Request.Builder().url("$base/api$path").header("Authorization", "Bearer $token")
+        if (post != null) builder.post(post.toString().toRequestBody(jsonType))
+        http.newCall(builder.build()).execute().use { response ->
             val body = response.body?.string().orEmpty()
             if (!response.isSuccessful) throw apiError(body, response.code)
             return JSONArray(body)
@@ -591,7 +617,9 @@ class NativeApi(baseUrl: String, requestTimeoutSeconds:Long=0) {
             !row.isNull("edited_at") && row.optString("edited_at").isNotBlank() && row.optString("edited_at") != "null",
             row.optBoolean("pinned"), null,
             row.optString("forwarded_name").takeIf { it.isNotBlank() && it != "null" }, file?.optLong("size") ?: 0L, nullableText(row, "album_id"), row.optLong("chat_id"), row.optJSONObject("expression")?.optString("kind"), nullableText(row, "expression_id"),
-            row.optJSONArray("emoji_entities")?.let { values -> (0 until values.length()).map { NativeEmojiEntity.parse(values.getJSONObject(it)) } } ?: emptyList(), topicName = nullableText(row,"topic_name").orEmpty(), clientId = nullableText(row, "client_id"))
+            row.optJSONArray("emoji_entities")?.let { values -> (0 until values.length()).map { NativeEmojiEntity.parse(values.getJSONObject(it)) } } ?: emptyList(), topicName = nullableText(row,"topic_name").orEmpty(), clientId = nullableText(row, "client_id"),
+            mediaSpoiler = row.optInt("media_spoiler") == 1 || row.optBoolean("media_spoiler"),
+            albumOrder = row.optInt("album_order", -1).takeIf { it in 0..9 })
     }
     private fun nullableText(row: JSONObject, key: String): String? = row.optString(key).takeIf { it.isNotBlank() && it != "null" }
     private fun apiError(body: String, code: Int): Exception = try {

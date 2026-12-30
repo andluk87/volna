@@ -157,7 +157,7 @@ export function WindowsMediaEditMenu({message,token,onError,onSaved,disabled}){
      <path d="M14 4h3q3 0 3 3v3m-3-3 3 3 3-3M10 20H7q-3 0-3-3v-3m-3 3 3-3 3 3"/>
     </svg>Изменить порядок</button>}
     <button type="button" disabled={saving||disabled} onClick={spoiler}><Icon name={covered?'check':'photo'}/>{covered?'Снять спойлер':'Скрыть под спойлер'}</button>
-    <small>В старых и мобильных клиентах медиа может быть видно сразу.</small>
+    <small>В версиях без поддержки спойлеров медиа может быть видно сразу.</small>
    </div>
   </details>
   {open&&<OrderDialog message={message} token={token} onClose={()=>setOpen(false)} onSaved={onSaved}/>}

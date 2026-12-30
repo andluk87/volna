@@ -374,6 +374,21 @@ export function messaging({db,uploads,auth,member,broadcast,userById,json,body,t
       }catch(e){db.exec('ROLLBACK');throw e;}
       const result=rows.map(hydrate);for(const message of result)broadcast(chat,{type:'message',message});json(res,201,result.map(message=>visibleReply(message,uid)));return true;
     }
+    // Reconcile old media on reconnect without hydrating hundreds of full messages.
+    const mediaState=path.match(/^\/api\/chats\/(\d+)\/media-state$/);
+    if(mediaState&&method==='POST'){
+      const chat=Number(mediaState[1]);
+      const ids=(await body(req))?.message_ids;
+      auth(req);member(chat,uid);
+      if(!Array.isArray(ids)||ids.length<1||ids.length>1000||ids.some(id=>!Number.isSafeInteger(id)||id<1))
+        throw error(400,'Некорректные идентификаторы сообщений');
+      const rows=db.prepare(`SELECT m.id,m.media_spoiler,m.album_order FROM messages m
+        JOIN attachments a ON m.attachment_id=a.id AND a.admin_blocked=0
+        WHERE m.chat_id=? AND m.id>? AND m.deleted_at IS NULL AND m.id IN (SELECT value FROM json_each(?))
+        ORDER BY m.id`).all(chat,cutoff(chat,uid),JSON.stringify(ids));
+      res.setHeader('Cache-Control','private, no-store');
+      json(res,200,rows);return true;
+    }
     const messages=path.match(/^\/api\/chats\/(\d+)\/(messages|pins|search|media)$/);
     if(messages){
       const chat=Number(messages[1]),action=messages[2];member(chat,uid);

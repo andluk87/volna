@@ -61,7 +61,16 @@ internal fun imageRequest(context: android.content.Context, path: String, token:
 }
 
 @Composable
-fun AttachmentThumbnail(message: VolnaMessage, token: String, onOpen: () -> Unit, modifier: Modifier = Modifier, onLongPress: (() -> Unit)? = null, seamless: Boolean = false, cropPhoto: Boolean = true, onPhotoAspect: ((Float) -> Unit)? = null) {
+fun AttachmentThumbnail(message: VolnaMessage, token: String, onOpen: () -> Unit, modifier: Modifier = Modifier, onLongPress: (() -> Unit)? = null, seamless: Boolean = false, cropPhoto: Boolean = true, onPhotoAspect: ((Float) -> Unit)? = null, selectionMode: Boolean = false) {
+    val spoilers = rememberNativeSpoilers(token)
+    if (spoilers.hidden(message)) {
+        NativeSpoilerCover(message, modifier.clip(RoundedCornerShape(if (seamless) 0.dp else 10.dp))
+            .combinedClickable(
+                onClick = { if (selectionMode) onOpen() else spoilers.reveal(message) },
+                onLongClick = onLongPress
+            ))
+        return
+    }
     val context = LocalContext.current
     Box(modifier.clip(RoundedCornerShape(if (seamless) 0.dp else 10.dp)).background(if (onPhotoAspect == null) Input else androidx.compose.ui.graphics.Color.Transparent).combinedClickable(onClick = onOpen, onLongClick = onLongPress), contentAlignment = Alignment.Center) {
         if (message.attachmentMime?.startsWith("image/") == true && message.attachmentId != null &&
@@ -170,6 +179,7 @@ fun AttachmentViewer(message: VolnaMessage, token: String, api: NativeApi, onDis
 @Composable
 fun AttachmentGallery(chat: VolnaChat, token: String, api: NativeApi, onOpen: (VolnaMessage, List<VolnaMessage>) -> Unit, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
+    val spoilers = rememberNativeSpoilers(token)
     val media = remember(chat.id) { mutableStateListOf<VolnaMessage>() }
     var busy by remember { mutableStateOf(false) }
     var more by remember { mutableStateOf(true) }
@@ -207,12 +217,14 @@ fun AttachmentGallery(chat: VolnaChat, token: String, api: NativeApi, onOpen: (V
                     listOf("all" to "Все", "image" to "Фото", "video" to "Видео", "file" to "Файлы").forEach { (key, label) -> TextButton(onClick = { filter = key }) { NativeText(label, color = if (filter == key) Accent else Muted) } }
                 }
                 if (error.isNotBlank()) ErrorBanner(error, Modifier.padding(12.dp))
-                val visible = media.filter { message -> when (filter) { "image" -> message.attachmentMime?.startsWith("image/") == true; "video" -> message.attachmentMime?.startsWith("video/") == true; "file" -> message.attachmentMime?.startsWith("image/") != true && message.attachmentMime?.startsWith("video/") != true; else -> true } }
+                val visible = nativeAlbumOrder(media).filter { message -> when (filter) { "image" -> message.attachmentMime?.startsWith("image/") == true; "video" -> message.attachmentMime?.startsWith("video/") == true; "file" -> message.attachmentMime?.startsWith("image/") != true && message.attachmentMime?.startsWith("video/") != true; else -> true } }
                 TextButton(onClick={columns=if(columns==3)4 else 3}){NativeText("$columns в ряд")}
                 LazyVerticalGrid(GridCells.Fixed(columns), modifier = Modifier.weight(1f).padding(10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     visible.forEachIndexed { index,message ->
                         if(index==0||visible[index-1].createdAt.take(7)!=message.createdAt.take(7))item(key="month-${message.createdAt.take(7)}",span={GridItemSpan(maxLineSpan)}){NativeText(try{java.time.YearMonth.parse(message.createdAt.take(7)).format(java.time.format.DateTimeFormatter.ofPattern("LLLL yyyy",java.util.Locale("ru")))}catch(_:Exception){message.createdAt.take(7)},Modifier.padding(vertical=8.dp))}
-                        item(key=message.id) { Column(Modifier.clickable { onOpen(message, media.toList()) }) {
+                        item(key=message.id) { Column(Modifier.clickable {
+                            if (spoilers.hidden(message)) spoilers.reveal(message) else onOpen(message, media.toList())
+                        }) {
                         AttachmentThumbnail(message, token, { onOpen(message, media.toList()) }, Modifier.fillMaxWidth().height(120.dp))
                         NativeText(message.attachmentName ?: "Вложение", fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         NativeText("${(message.attachmentSize / 1024).coerceAtLeast(1)} КБ", color = Muted, fontSize = 10.sp)

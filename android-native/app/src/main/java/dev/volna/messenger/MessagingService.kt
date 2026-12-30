@@ -23,7 +23,8 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.flow.MutableSharedFlow
 
-internal data class NativeSessionSignal(val account: Long,val type: String,val chatId: Long,val userId: Long,val deleted: Boolean = false)
+internal data class NativeSessionSignal(val account: Long,val type: String,val chatId: Long,val userId: Long,val deleted: Boolean = false,
+    val deletedStoryId: Long = 0, val seenStoryId: Long = 0)
 
 internal data class NativeMessagingEvent(val account: Long, val type: String, val message: VolnaMessage)
 
@@ -222,6 +223,11 @@ class MessagingService : Service() {
             val type = event.optString("type")
             if (type.startsWith("call.") || type.startsWith("rtc.")) { NativeCalls.serverEvent(token,event); streams[userId]?.callsWorker?.interrupt(); return }
             if (type == "ready") { streams[userId]?.let { it.receiptSyncVersion++ }; signals.tryEmit(NativeSessionSignal(userId, "connected", 0, 0)); return }
+            if (type == "stories" || type == "story-seen") {
+                signals.tryEmit(NativeSessionSignal(userId, type, 0, event.optLong("user_id"),
+                    deletedStoryId = event.optLong("deleted_story_id"), seenStoryId = event.optLong("story_id")))
+                return
+            }
             if (type in listOf("read", "delivered")) { signals.tryEmit(NativeSessionSignal(userId, type, event.optLong("chat_id"), 0)); return }
             if (type == "removed" || type == "history-cleared") {
                 val chatId = event.optLong("chat_id")
@@ -265,7 +271,7 @@ class MessagingService : Service() {
                 senderName,
                 message.optString("group_name"), message.optString("topic_name"), !message.isNull("topic_id")
             )
-            val preview = if (isReaction) "${reaction?.optString("emoji")} на ваше сообщение" else message.optString("text").ifBlank { message.optJSONObject("attachment")?.optString("name") ?: "Вложение" }
+            val preview = if (isReaction) "${reaction?.optString("emoji")} на ваше сообщение" else message.optString("text").ifBlank { if (parsed.mediaSpoiler) "Медиа под спойлером" else message.optJSONObject("attachment")?.optString("name") ?: "Вложение" }
             val body = if (settings.getBoolean("preview", true)) preview else if (isReaction) "Реакция на сообщение" else "Новое сообщение"
             val launch = packageManager.getLaunchIntentForPackage(packageName) ?: Intent(this, MainActivity::class.java)
             launch.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)

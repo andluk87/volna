@@ -45,7 +45,7 @@ internal fun nativeUpcomingPhotos(rows: List<NativeChatEvent>, first: Int, last:
     for (distance in 1..4) {
         for (index in intArrayOf(first - distance, last + distance)) {
             val item = rows.getOrNull(index)?.messages?.firstOrNull {
-                it.id > 0 && !it.deleted && it.attachmentId != null && it.expressionKind == null &&
+                it.id > 0 && !it.deleted && !it.mediaSpoiler && it.attachmentId != null && it.expressionKind == null &&
                     it.attachmentMime in listOf("image/jpeg", "image/png", "image/webp") &&
                     it.attachmentSize in 1L..minOf(budget, 2L * 1024 * 1024)
             } ?: continue
@@ -64,20 +64,20 @@ internal fun NativeHistoryPrefetch(
     if (!enabled || timeline.isEmpty() || token.isBlank()) return
     val owner = LocalLifecycleOwner.current
     val context = LocalContext.current.applicationContext
+    val spoilers = rememberNativeSpoilers(token)
     val latest by rememberUpdatedState(timeline)
-    LaunchedEffect(owner, state, token, api, offset) {
+    LaunchedEffect(owner, state, token, api, offset, spoilers) {
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             snapshotFlow {
                 if (state.isScrollInProgress) null else {
                     val visible = state.layoutInfo.visibleItemsInfo
                     val first = visible.firstOrNull()?.index ?: return@snapshotFlow null
-                    (first - offset).coerceAtLeast(0) to (visible.last().index - offset)
+                    nativeUpcomingPhotos(latest, (first - offset).coerceAtLeast(0), visible.last().index - offset)
+                        .filterNot(spoilers::hidden)
                 }
-            }.collectLatest { range ->
-                if (range == null) return@collectLatest
+            }.collectLatest { candidates ->
+                if (candidates.isNullOrEmpty()) return@collectLatest
                 delay(240)
-                val candidates = nativeUpcomingPhotos(latest, range.first, range.second)
-                if (candidates.isEmpty()) return@collectLatest
                 withContext(Dispatchers.IO) {
                     val manager = context.getSystemService(ConnectivityManager::class.java)
                     for (photo in candidates) {
@@ -100,11 +100,12 @@ internal fun NativeHistoryPrefetch(
 @Composable
 internal fun rememberNativePhotoAspect(token: String, message: VolnaMessage): MutableState<Float> {
     val context = LocalContext.current
-    return remember(token, message.chatId, message.id, message.attachmentId) {
-        val bitmap = if (message.chatId > 0 && message.id > 0)
+    val hidden = rememberNativeSpoilers(token).hidden(message)
+    return remember(token, message.chatId, message.id, message.attachmentId, hidden) {
+        val bitmap = if (!hidden && message.chatId > 0 && message.id > 0)
             context.imageLoader.memoryCache?.get(MemoryCache.Key(nativeMediaPreviewKey(token, message)))?.bitmap
         else null
-        mutableFloatStateOf(if (bitmap != null && bitmap.height > 0) bitmap.width.toFloat() / bitmap.height else .75f)
+        mutableFloatStateOf(if (bitmap != null && bitmap.height > 0) bitmap.width.toFloat() / bitmap.height else if (hidden) 1.3f else .75f)
     }
 }
 

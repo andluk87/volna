@@ -525,14 +525,14 @@ private fun VolnaNativeApp(authReturnUrl: String?, openChatId: Long?, openMessag
                     nativeRetryExpiredUpload(refresh = { transfer.upload(localFiles.indices.toList()) }) {
                         committing()
                         val ids = localFiles.indices.map { batch.uploads.getValue(it) }
-                        withContext(Dispatchers.IO) { api.sendAlbum(session, batch.chatId, ids, text, batch.replyId, batch.clientId) }
+                        withContext(Dispatchers.IO) { api.sendAlbum(session, batch.chatId, ids, text, batch.replyId, batch.clientId, mediaSpoiler = batch.mediaSpoiler) }
                     }
                 } else localFiles.indices.map { index ->
                     nativeRetryExpiredUpload(refresh = { transfer.upload(listOf(index)) }) {
                         committing()
                         withContext(Dispatchers.IO) {
                             api.send(session, batch.chatId, if (index == 0) text else "", batch.replyId,
-                                batch.uploads.getValue(index), "${batch.clientId}-$index")
+                                batch.uploads.getValue(index), "${batch.clientId}-$index", mediaSpoiler = batch.mediaSpoiler)
                         }
                     }
                 }
@@ -586,6 +586,42 @@ private fun VolnaNativeApp(authReturnUrl: String?, openChatId: Long?, openMessag
         val target = chats.firstOrNull { it.id == openChatId }
         if (target != null) { selectedChat = target; messages.clear(); focusMessageId = openMessageId; onIntentConsumed() }
     }
+    var mediaRevision by remember { mutableStateOf(0) }
+    var connectionRevision by remember { mutableStateOf(0) }
+    fun applyMessageUpdate(updated: VolnaMessage) {
+        listOf(messages, messageSearchResults, pinnedMessages).forEach { list ->
+            val index = list.indexOfFirst { it.id == updated.id }
+            if (index >= 0) {
+                if (list === pinnedMessages && (updated.deleted || !updated.pinned)) list.removeAt(index)
+                else list[index] = updated
+            }
+        }
+        if (attachmentPreview?.id == updated.id) attachmentPreview = updated.takeUnless { it.deleted }
+        if (photoGallery.any { it.id == updated.id }) {
+            photoGallery = photoGallery.mapNotNull { if (it.id == updated.id) updated.takeUnless { row -> row.deleted } else it }
+        }
+    }
+
+    LaunchedEffect(token, selectedChat?.id, mediaRevision, connectionRevision) {
+        val chatId = selectedChat?.id ?: return@LaunchedEffect
+        if (token.isBlank()) return@LaunchedEffect
+        val requested = messages.filter {
+            it.id > 0 && !it.deleted && it.chatId == chatId && it.attachmentId != null &&
+                (it.attachmentMime?.startsWith("image/") == true || it.attachmentMime?.startsWith("video/") == true)
+        }.takeLast(1000).associateBy { it.id }
+        if (requested.isEmpty()) return@LaunchedEffect
+        val session = token
+        val state = try {
+            withContext(Dispatchers.IO) { api.mediaState(session, chatId, requested.keys) }
+        } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+          catch (_: Exception) { return@LaunchedEffect }
+        if (token != session || selectedChat?.id != chatId) return@LaunchedEffect
+        messages.toList().forEach { row ->
+            val fresh = nativeReconcileMedia(row, requested, state)
+            if (fresh !== row) applyMessageUpdate(fresh)
+        }
+    }
+
     LaunchedEffect(token, selectedChat?.id) {
         MessagingService.events.collect { event ->
             if (event.account != me?.id || event.message.chatId != selectedChat?.id) return@collect
@@ -595,14 +631,15 @@ private fun VolnaNativeApp(authReturnUrl: String?, openChatId: Long?, openMessag
                 mediaTransfer?.seedPhotos(listOf(event.message))
             }
             val position = messages.indexOfFirst { it.id == event.message.id }
-            if (position >= 0) messages[position] = event.message
-            else if (event.type == "message" && !earlierWindow) { messages.add(event.message); messages.sortBy { it.id }; while (messages.size > 1000) messages.removeAt(0) }
+            applyMessageUpdate(event.message)
+            if (position < 0 && event.type == "message" && !earlierWindow) { messages.add(event.message); messages.sortBy { it.id }; while (messages.size > 1000) messages.removeAt(0) }
         }
     }
 
     LaunchedEffect(token) {
         MessagingService.signals.collect { event ->
             if(event.account!=me?.id)return@collect
+            if (event.type == "connected") connectionRevision++
             if(event.type in listOf("read", "delivered", "topics", "community", "chats", "connected")) {
                 try {
                     val rows = withContext(Dispatchers.IO) { api.chats(token) }
@@ -697,7 +734,10 @@ private fun VolnaNativeApp(authReturnUrl: String?, openChatId: Long?, openMessag
         selectedChat?.id?.let { id ->
             if (messages.isEmpty()) {
                 val restored = withContext(Dispatchers.IO) { cache.messages(account, id) }
-                if (selectedChat?.id == id && messages.isEmpty()) messages.addAll(restored)
+                if (selectedChat?.id == id && messages.isEmpty()) {
+                    messages.addAll(restored)
+                    if (restored.isNotEmpty()) mediaRevision++
+                }
             }
         }
         while (true) {
@@ -738,7 +778,7 @@ private fun VolnaNativeApp(authReturnUrl: String?, openChatId: Long?, openMessag
         }
     }
 
-    LaunchedEffect(token, selectedChat?.id, messageQuery) {
+    LaunchedEffect(token, selectedChat?.id, messageQuery, connectionRevision) {
         val chatId = selectedChat?.id
         if (token.isBlank() || chatId == null || messageQuery.trim().length < 2) {
             messageSearchResults.clear()
@@ -751,7 +791,7 @@ private fun VolnaNativeApp(authReturnUrl: String?, openChatId: Long?, openMessag
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (problem: Exception) { error = problem.message ?: "Поиск сообщений недоступен" }
     }
 
-    LaunchedEffect(token, selectedChat?.id) {
+    LaunchedEffect(token, selectedChat?.id, connectionRevision) {
         val chatId = selectedChat?.id
         if (token.isBlank() || chatId == null) { pinnedMessages.clear(); return@LaunchedEffect }
         try {
@@ -768,6 +808,8 @@ private fun VolnaNativeApp(authReturnUrl: String?, openChatId: Long?, openMessag
     }
 
     VolnaTheme(appearance) {
+      NativeSpoilerScope(token, selectedChat?.id) {
+        val mediaSpoilers = rememberNativeSpoilers(token)
         NativeBackgroundCallHost(api)
         val readyUpdate=updateAvailable?.takeIf{it.versionCode!=dismissedUpdate&&pendingUpdateFile?.name=="volna-${it.versionCode}.apk"&&!updateBusy}
         if(readyUpdate!=null&&callState.call==null&&incomingAccountCalls.isEmpty()&&!attachmentSending&&incomingShare==null&&attachmentBatch==null) androidx.compose.ui.window.Popup(alignment=Alignment.BottomCenter){
@@ -1049,6 +1091,14 @@ private fun VolnaNativeApp(authReturnUrl: String?, openChatId: Long?, openMessag
                         if (action == "transcribe") transcribingMessages.add(message.id)
                         scope.launch {
                             try {
+                                if (action == "media-spoiler") {
+                                    val rows = withContext(Dispatchers.IO) { api.setMediaSpoiler(session, message.id, value == "true") }
+                                    if (token == session && selectedChat?.id == chatId) rows.forEach { row ->
+                                        mediaSpoilers.update(row)
+                                        applyMessageUpdate(row)
+                                    }
+                                    return@launch
+                                }
                                 val updated = withContext(Dispatchers.IO) {
                                     when (action) {
                                         "edit" -> api.updateMessage(session, message.id, value)
@@ -1061,10 +1111,7 @@ private fun VolnaNativeApp(authReturnUrl: String?, openChatId: Long?, openMessag
                                 }
                                 if (token != session || selectedChat?.id != chatId) return@launch
                                 if (action == "transcribe") error = ""
-                                listOf(messages, messageSearchResults, pinnedMessages).forEach { list ->
-                                    val position = list.indexOfFirst { it.id == updated.id }
-                                    if (position >= 0) { if (list === pinnedMessages && (updated.deleted || !updated.pinned)) list.removeAt(position) else list[position] = updated }
-                                }
+                                applyMessageUpdate(updated)
                                 if (action == "pin") {
                                     val refreshedPins = withContext(Dispatchers.IO) { api.pinnedMessages(token, chatId) }
                                     pinnedMessages.clear(); pinnedMessages.addAll(refreshedPins)
@@ -1210,6 +1257,7 @@ private fun VolnaNativeApp(authReturnUrl: String?, openChatId: Long?, openMessag
             }
             if ((callState.call != null || callState.busy) && !callState.minimized && !NativeCallLayout.inPip) NativeCallScreen(callState, token)
         }
+      }
     }
 }
 

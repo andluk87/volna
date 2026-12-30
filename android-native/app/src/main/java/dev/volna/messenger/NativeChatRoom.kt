@@ -434,6 +434,7 @@ internal fun MessageBubble(message: VolnaMessage, group: List<VolnaMessage>, isM
     var reactionPicker by remember(message.id) { mutableStateOf(false) }
     var reactionPeople by remember(message.id) { mutableStateOf(false) }
     val target = group.firstOrNull { it.id == targetId } ?: message
+    val spoilers = rememberNativeSpoilers(token)
     val appearance = LocalNativeAppearance.current
     val emojiText = message.text.trim()
     val emojiCatalog = LocalEmojiCatalog.current
@@ -485,7 +486,7 @@ internal fun MessageBubble(message: VolnaMessage, group: List<VolnaMessage>, isM
                 Box(Modifier.fillMaxWidth().testTag("message-media-${message.id}")) {
                     NativeMediaAlbum(group, token,
                         { photo -> if (selectionMode) onSelect(photo) else onOpenAttachment(photo) },
-                        { photo -> if (selectionMode) onSelect(photo) else { targetId = photo.id; menu = true } }, Modifier.fillMaxWidth())
+                        { photo -> if (selectionMode) onSelect(photo) else { targetId = photo.id; menu = true } }, Modifier.fillMaxWidth(), selectionMode = selectionMode)
                     if (overlayStamp) Box(Modifier.align(Alignment.BottomEnd).padding(6.dp)) { MediaStamp() }
                 }
                 group.filter { it.text.isNotBlank() || it.reactions.isNotEmpty() }.forEach { photo -> Column(Modifier.fillMaxWidth().background(nativeMessageBrush(isMine)).padding(horizontal = 10.dp, vertical = 4.dp)) {
@@ -499,7 +500,7 @@ internal fun MessageBubble(message: VolnaMessage, group: List<VolnaMessage>, isM
                     ) {
                         AttachmentThumbnail(message, token, { if (selectionMode) onSelect(message) else onOpenAttachment(message) },
                             if (sticker) Modifier.fillMaxWidth().height(140.dp) else Modifier.fillMaxWidth().aspectRatio(ratio),
-                            onLongPress = { if (selectionMode) onSelect(message) else { targetId = message.id; menu = true } }, seamless = visualMedia, cropPhoto = false,
+                            onLongPress = { if (selectionMode) onSelect(message) else { targetId = message.id; menu = true } }, seamless = visualMedia, cropPhoto = false, selectionMode = selectionMode,
                             onPhotoAspect = if (photoAspect == null) null else { value -> photoAspect.value = value })
                         if (overlayStamp) Box(Modifier.align(Alignment.BottomEnd).padding(6.dp)) { MediaStamp() }
                     }
@@ -529,9 +530,22 @@ internal fun MessageBubble(message: VolnaMessage, group: List<VolnaMessage>, isM
                     if (!target.deleted) DropdownMenuItem(text = { NativeText("Переслать") }, leadingIcon = { Icon(Icons.Outlined.ArrowForward, null) }, onClick = { menu = false; onForward(target) })
                     if (target.text.isNotBlank()) DropdownMenuItem(text = { NativeText("Копировать") }, leadingIcon = { Icon(Icons.Outlined.ContentCopy, null) }, onClick = { menu = false; onCopy(target) })
                     DropdownMenuItem(text = { NativeText("Выбрать") }, leadingIcon = { Icon(Icons.Outlined.CheckCircleOutline, null) }, onClick = { menu = false; onSelect(target) })
+                    if (target.senderId == me && target.id > 0 && visualMedia && target.expressionKind == null && canReply) {
+                        DropdownMenuItem(text = {
+                            NativeText(if (target.mediaSpoiler) "Снять спойлер" else "Скрыть под спойлером")
+                        }, leadingIcon = {
+                            Icon(if (target.mediaSpoiler) Icons.Outlined.Visibility else Icons.Outlined.VisibilityOff, null)
+                        }, onClick = {
+                            menu = false
+                            onAction(target, "media-spoiler", (!target.mediaSpoiler).toString())
+                        })
+                    }
                     if (target.senderId == me && !target.deleted && canReply) DropdownMenuItem(text = { NativeText("Изменить") }, leadingIcon = { Icon(Icons.Outlined.Edit, null) }, onClick = { menu = false; onEdit(target) })
                     if (canPin && !target.deleted) DropdownMenuItem(text = { NativeText(if (target.pinned) "Открепить" else "Закрепить") }, leadingIcon = { Icon(Icons.Outlined.PushPin, null) }, onClick = { menu = false; onAction(target, "pin", "") })
-                    if (target.attachmentId != null && !target.deleted) DropdownMenuItem(text = { NativeText("Открыть или сохранить") }, onClick = { menu = false; onOpenAttachment(target) })
+                    if (target.attachmentId != null && !target.deleted) DropdownMenuItem(text = { NativeText(if (spoilers.hidden(target)) "Показать медиа" else "Открыть или сохранить") }, onClick = {
+                        menu = false
+                        if (spoilers.hidden(target)) spoilers.reveal(target) else onOpenAttachment(target)
+                    })
                     if ((target.senderId == me || canModerate) && !target.deleted) DropdownMenuItem(text = { NativeText("Удалить") }, leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null) }, onClick = { menu = false; onAction(target, "delete", "") })
                 }
             }

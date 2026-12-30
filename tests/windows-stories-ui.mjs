@@ -97,6 +97,9 @@ try{
  await button(viewer,'Предыдущая история').click();await viewer.getByAltText('Фото истории').waitFor();
  await reader.keyboard.press('Escape');
  await reader.getByRole('button',{name:'Истории · новых 0'}).waitFor();
+ for(let n=0;n<50&&(await request('/stories',undefined,peer)).some(s=>!s.seen);n++)await reader.waitForTimeout(100);
+ assert.ok((await request('/stories',undefined,peer)).every(s=>s.seen));
+ await reader.evaluate(id=>localStorage.removeItem('volna.desktop.storyViews.'+id),peer.user.id);
  await reader.reload({waitUntil:'domcontentloaded'});
  await reader.getByRole('button',{name:'Истории · новых 0'}).waitFor();
  await strip.click();await viewer.getByAltText('Фото истории').waitFor();
@@ -119,6 +122,13 @@ try{
  await strip.click();await viewer.getByText('Скоро лето').waitFor();
  await button(viewer,'Пауза').click();
  await viewer.waitFor({state:'hidden'});await strip.waitFor({state:'hidden'});
+ // Another session of the same account reads the story while Windows is open.
+ const mobile=await request('/stories',{text:'С телефона',client_id:crypto.randomUUID(),recipients:[peer.user.id]});
+ await reader.getByRole('button',{name:'Истории · новых 1'}).waitFor();
+ await request('/stories/'+mobile.id+'/seen',{},peer);
+ await reader.getByRole('button',{name:'Истории · новых 0'}).waitFor();
+ await request('/stories/'+mobile.id+'/delete',{});
+ await strip.waitFor({state:'hidden'});
  assert.deepEqual(errors,[]);
  console.log('PASS Windows stories, named recipients, photo access, text navigation, seen IDs, pause, deletion and cancellation');
 } catch(error){

@@ -170,7 +170,7 @@ export default function WindowsSendDialog({draft,onChange,onSend,scheduled,direc
    </label>}
    {archived&&<button className="send-mode" type="button" disabled={busy} onClick={()=>change(items,{archive:false})}>Один ZIP-архив · отменить</button>}
    {covered&&<><button className="send-mode" type="button" disabled={busy} onClick={()=>change(items,{spoiler:false})}>Спойлер · снять</button>
-    <small>В старых и мобильных клиентах медиа может быть видно сразу.</small></>}
+    <small>В версиях без поддержки спойлеров медиа может быть видно сразу.</small></>}
    {effect&&<button className="send-mode" type="button" disabled={busy} onClick={()=>change(items,{effect:null})}>{effect} Убрать эффект</button>}
    <div className="windows-caption">
     <label htmlFor="windows-caption">Подпись</label>

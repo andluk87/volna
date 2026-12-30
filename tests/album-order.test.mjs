@@ -45,12 +45,18 @@ test('only the author can atomically reorder a visible album, without replacing 
  const ids=album.map(m=>m.id),[a,b,c]=ids,order=[c,a,b];
  const view='/chats/'+chat+'/media?album_id='+encodeURIComponent(album[0].album_id);
  assert.ok(album.every(m=>m.media_spoiler===1));
+ const mediaState='/chats/'+chat+'/media-state';
+ const metadata=()=>request(bob,mediaState,{message_ids:ids});
+ assert.deepEqual(await metadata(),album.map(({id,media_spoiler,album_order})=>({id,media_spoiler,album_order})));
+ for(const message_ids of [[],[0],[1.5],['1'],Array(1001).fill(1)])await request(bob,mediaState,{message_ids},400);
+ await request(other,mediaState,{message_ids:ids},404);
  const cover=(user,hidden,status)=>request(user,'/messages/'+a+'/media-spoiler',{hidden},status);
  await cover(bob,false,403);
  await cover(other,false,404);
  await cover(alice,'false',400);
  assert.ok((await request(bob,view)).every(m=>m.media_spoiler===1));
  assert.ok((await cover(alice,false)).every(m=>!m.media_spoiler));
+ assert.ok((await metadata()).every(m=>m.media_spoiler===0));
  assert.deepEqual((await request(bob,view)).map(m=>m.attachment.id),files);
  const reorder=(user,message_ids,status=200,anchor=a)=>request(user,'/messages/'+anchor+'/album-order',{message_ids},status);
  await request(alice,'/messages/'+b+'/edit',{text:'Вторая подпись'});
@@ -69,6 +75,7 @@ test('only the author can atomically reorder a visible album, without replacing 
  app.db.prepare('UPDATE attachments SET admin_blocked=1 WHERE id=?').run(files[1]);
  await reorder(alice,order,404);
  await cover(alice,true,404);
+ assert.deepEqual((await metadata()).map(m=>m.id),[a,c]);
  app.db.prepare('UPDATE attachments SET admin_blocked=0 WHERE id=?').run(files[1]);
  assert.ok((await request(bob,view)).every(m=>m.album_order===null));
 
@@ -108,6 +115,7 @@ test('only the author can atomically reorder a visible album, without replacing 
  }finally{await reader.cancel();}
  await restart();
  assert.deepEqual((await request(bob,view)).map(m=>m.id),order);
+ assert.deepEqual((await metadata()).sort((x,y)=>x.album_order-y.album_order).map(m=>m.id),order);
  assert.deepEqual((await request(bob,'/chats/'+chat+'/messages')).map(m=>m.id),ids);
  const gallery=await request(bob,'/chats/'+chat+'/media?type=photo_video&direction=around');
  assert.deepEqual(gallery.items.map(m=>m.positionInAlbum),[1,2,0]);
@@ -128,10 +136,12 @@ test('only the author can atomically reorder a visible album, without replacing 
  assert.equal(sent.media_spoiler,1);
  assert.equal((await request(alice,'/messages/'+sent.id+'/media-spoiler',{hidden:false}))[0].media_spoiler,0);
  await request(alice,'/messages/'+c+'/delete',{});
+ assert.deepEqual((await metadata()).map(m=>m.id),[a,b]);
  await reorder(alice,order,410,c);
  await reorder(alice,order,409);
  assert.deepEqual((await reorder(alice,[b,a])).map(m=>m.id),[b,a]);
  app.db.prepare('INSERT OR REPLACE INTO chat_visibility(user_id,chat_id,hidden_before) VALUES(?,?,?)').run(alice.user.id,chat,a);
+ assert.deepEqual((await request(alice,mediaState,{message_ids:ids})).map(m=>m.id),[b]);
  await reorder(alice,[a,b],404,b);
  assert.deepEqual((await request(bob,view)).map(m=>m.id),[b,a]);
 });

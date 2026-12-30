@@ -53,6 +53,19 @@ test('Stories isolate lists, file access, client IDs, authorized deletes and pos
  const received=await api(b,'/stories');
  assert.match(received.cache,/no-store/);
  assert.equal(received.data[0].id,story.id);
+ const receipt='/stories/'+story.id+'/seen';
+ assert.equal(received.data[0].seen,false);
+ assert.equal((await api(a,'/stories')).data[0].seen,true);
+ assert.equal((await api(null,receipt,{})).status,401);
+ assert.equal((await api(c,receipt,{})).status,404);
+ assert.equal((await api(b,receipt,{})).status,200);
+ const stamp=()=>db.prepare('SELECT seen_at FROM story_recipients WHERE story_id=? AND user_id=?').get(story.id,b.user.id)?.seen_at;
+ const first=stamp();
+ assert.ok(first>0);
+ assert.equal((await api(b,receipt,{})).status,200);
+ assert.equal(stamp(),first);
+ assert.equal((await api(b,'/stories')).data[0].seen,true);
+ assert.ok(!('seen_at' in (await api(a,'/stories')).data[0]));
  for(const key of ['recipients','client_id','phone','attachment_id'])assert.ok(!(key in received.data[0]));
  assert.equal((await api(a,'/stories',data)).status,200);
  assert.equal((await api(a,'/stories',{...data,text:'Изменено'})).status,409);
@@ -76,6 +89,7 @@ test('Stories isolate lists, file access, client IDs, authorized deletes and pos
  assert.equal((await api(a,'/expressions/packs',{title:'pack',kind:'sticker',public:true,items:[{attachment_id:id}]})).status,400);
  assert.equal((await api(b,'/stories/'+story.id+'/delete',{})).status,404);
  assert.equal((await api(a,'/stories/'+story.id+'/delete',{})).status,200);
+ assert.equal((await api(b,receipt,{})).status,404);
  assert.equal(await file(b,id),404);assert.equal(await file(a,id),404);
  assert.equal((await api(a,'/stories',data)).status,409);
  assert.equal((await api(a,'/stories',payload({attachment_id:id}))).status,409);
@@ -90,6 +104,7 @@ test('Stories check the clock and moderation on every read before any cleanup ru
  for(const [table,column,key] of [['users','admin_blocked',a.user.id],['attachments','admin_blocked',id],['chats','admin_deleted',chat]]){
   db.prepare('UPDATE '+table+' SET '+column+'=1 WHERE id=?').run(key);
   assert.deepEqual((await api(b,'/stories')).data,[]);
+  assert.equal((await api(b,'/stories/'+story.id+'/seen',{})).status,404);
   assert.equal(await file(b,id),404);
   db.prepare('UPDATE '+table+' SET '+column+'=0 WHERE id=?').run(key);
   assert.equal(await file(b,id),200);
@@ -98,6 +113,7 @@ test('Stories check the clock and moderation on every read before any cleanup ru
  for(const viewer of [a,b]){
   assert.equal(await file(viewer,id),404);
   assert.deepEqual((await api(viewer,'/stories')).data,[]);
+  assert.equal((await api(viewer,'/stories/'+story.id+'/seen',{})).status,404);
  }
  assert.equal(expireStories(db),1);
  assert.equal(expireStories(db),0);

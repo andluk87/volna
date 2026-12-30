@@ -57,7 +57,7 @@ internal fun nativePhotoSwipe(delta: Offset, width: Int, slop: Float, elapsedMs:
 internal fun nativeViewerNeighbors(items: List<VolnaMessage>, index: Int): List<VolnaMessage> {
     if (index !in items.indices) return emptyList()
     return listOfNotNull(items.getOrNull(index + 1), items.getOrNull(index - 1)).filter {
-        !it.deleted && it.attachmentId != null && it.attachmentMime?.startsWith("image/") == true &&
+        !it.deleted && !it.mediaSpoiler && it.attachmentId != null && it.attachmentMime?.startsWith("image/") == true &&
             it.attachmentSize in 1L..(5L * 1024 * 1024)
     }
 }

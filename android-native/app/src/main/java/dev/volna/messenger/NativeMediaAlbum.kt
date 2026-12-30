@@ -45,11 +45,11 @@ internal fun nativeAlbumGeometry(count: Int, width: Float, gap: Float): NativeAl
 
 @Composable
 internal fun NativeMediaAlbum(messages: List<VolnaMessage>, token: String, onOpen: (VolnaMessage) -> Unit,
-    onLong: (VolnaMessage) -> Unit, modifier: Modifier = Modifier) {
+    onLong: (VolnaMessage) -> Unit, modifier: Modifier = Modifier, selectionMode: Boolean = false) {
     Layout(modifier = modifier, content = {
-        messages.forEach { photo ->
+        nativeAlbumOrder(messages).forEach { photo ->
             AttachmentThumbnail(photo, token, { onOpen(photo) }, Modifier.testTag("album-item-${photo.id}"),
-                onLongPress = { onLong(photo) }, seamless = true)
+                onLongPress = { onLong(photo) }, seamless = true, selectionMode = selectionMode)
         }
     }) { nodes, constraints ->
         val geometry = nativeAlbumGeometry(nodes.size, constraints.maxWidth.toFloat(), 2.dp.toPx())

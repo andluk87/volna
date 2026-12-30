@@ -10,6 +10,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -87,19 +89,24 @@ internal fun NativePhotoViewer(initial: VolnaMessage, gallery: List<VolnaMessage
     val window = remember(initial.id, token) { NativeMediaWindow(initial,gallery,token,api,scopeAlbum=albumOnly) }
     val photos = window.items; val index = window.index; val message = window.current ?: initial
     val video = message.attachmentMime?.startsWith("video/") == true
-    var panels by remember { mutableStateOf(true) }; var information by remember { mutableStateOf(false) }; var attempt by remember(message.id, token) { mutableIntStateOf(0) }
+    val spoilers = rememberNativeSpoilers(token)
+    val hidden = spoilers.hidden(message)
+    var panelsVisible by remember { mutableStateOf(true) }
+    val panels = panelsVisible || hidden
+    var information by remember(message.id, hidden) { mutableStateOf(false) }
+    var attempt by remember(message.id, token, hidden) { mutableIntStateOf(0) }
     val account = NativeCredentials.accountId(token)
-    var source by remember(message.id, message.attachmentId, token, attempt) { mutableStateOf<File?>(null) }
+    var source by remember(message.id, message.attachmentId, token, attempt, hidden) { mutableStateOf<File?>(null) }
     val edits = remember(token) { mutableStateMapOf<Long, File>() }
-    val file = edits[message.id] ?: source
+    val file = if (hidden || window.current == null) null else edits[message.id] ?: source
     var busy by remember { mutableStateOf(false) }
-    var mediaError by remember(message.id, token, attempt) { mutableStateOf("") }
+    var mediaError by remember(message.id, token, attempt, hidden) { mutableStateOf("") }
     var error by remember(message.id, token) { mutableStateOf("") }
     var status by remember(message.id, token) { mutableStateOf("") }
-    var menu by remember(message.id) { mutableStateOf(false) }
-    var drawing by remember(message.id) { mutableStateOf(false) }
+    var menu by remember(message.id, hidden) { mutableStateOf(false) }
+    var drawing by remember(message.id, hidden) { mutableStateOf(false) }
     var deleting by remember(message.id) { mutableStateOf(false) }
-    var sticker by remember(message.id) { mutableStateOf(false) }
+    var sticker by remember(message.id, hidden) { mutableStateOf(false) }
     fun step(delta: Int) {
         if (busy) return
         photos.getOrNull(index + delta)?.let { window.selected = it.id }
@@ -121,6 +128,7 @@ internal fun NativePhotoViewer(initial: VolnaMessage, gallery: List<VolnaMessage
     LaunchedEffect(token, initial.chatId) {
         MessagingService.signals.collect { event ->
             if (event.account == account && event.chatId == initial.chatId && event.type in listOf("removed", "history-cleared")) window.deny()
+            if (event.account == account && event.type == "connected" && window.ready) scope.launch { window.load() }
         }
     }
     LaunchedEffect(token, initial.chatId, window.denied) {
@@ -130,8 +138,8 @@ internal fun NativePhotoViewer(initial: VolnaMessage, gallery: List<VolnaMessage
         }
     }
     val available = window.current != null
-    LaunchedEffect(message.id, message.attachmentId, token, attempt, available) {
-        if (!available) return@LaunchedEffect
+    LaunchedEffect(message.id, message.attachmentId, token, attempt, available, hidden) {
+        if (!available || hidden) return@LaunchedEffect
         try {
             // The history and viewer share the same in-flight download. Coil reads local files only.
             if (attempt > 0) evictNativeMedia(context, token, message.chatId, message.id)
@@ -145,7 +153,7 @@ internal fun NativePhotoViewer(initial: VolnaMessage, gallery: List<VolnaMessage
             } else mediaError = problem.message ?: "Не удалось загрузить медиа"
         }
     }
-    val neighbors = remember(photos, index) { nativeViewerNeighbors(photos, index) }
+    val neighbors = remember(photos, index) { nativeViewerNeighbors(photos, index) }.filterNot(spoilers::hidden)
     LaunchedEffect(token, message.id, source, neighbors, window.ready) {
         if (source == null || neighbors.isEmpty() || !window.ready) return@LaunchedEffect
         // Rapid swipes cancel this grace period. No speculative downloads on metered networks.
@@ -169,9 +177,23 @@ internal fun NativePhotoViewer(initial: VolnaMessage, gallery: List<VolnaMessage
     val scrim = Color.Black.copy(alpha = .64f)
     NativeMediaFrame(titleText, panels || !available, { if (!busy) onDismiss() }, backdrop = {
         if (available) key(token, message.id) {
-            NativeMediaSurface(message, file, token, ::step, { if (!busy) onDismiss() }, { panels = !panels },
-                { mediaError = it }, Modifier.fillMaxSize(), photos.getOrNull(index - 1), photos.getOrNull(index + 1),
-                loading = file == null && mediaError.isBlank())
+            if (hidden) {
+                val navigate by rememberUpdatedState<(Int) -> Unit>(::step)
+                NativeSpoilerCover(message, Modifier.pointerInput(message.id) {
+                    var drag = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = { drag = 0f },
+                        onHorizontalDrag = { change, amount -> change.consume(); drag += amount },
+                        onDragEnd = { if (kotlin.math.abs(drag) > size.width * .22f) navigate(if (drag < 0f) 1 else -1) }
+                    )
+                }.clickable { spoilers.reveal(message) })
+            } else {
+                NativeMediaSurface(message, file, token, ::step, { if (!busy) onDismiss() }, { panelsVisible = !panelsVisible },
+                    { mediaError = it }, Modifier.fillMaxSize(),
+                    photos.getOrNull(index - 1)?.takeUnless(spoilers::hidden),
+                    photos.getOrNull(index + 1)?.takeUnless(spoilers::hidden),
+                    loading = file == null && mediaError.isBlank())
+            }
         }
     }) {
         if(window.current==null) { Text("Медиа удалено или недоступно",color=Color.White,modifier=Modifier.padding(16.dp));if(window.error.isNotBlank())Text(window.error,color=Color.White);TextButton(onClick={scope.launch{window.load()}}){Text("Повторить загрузку")};return@NativeMediaFrame }

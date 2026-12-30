@@ -224,6 +224,12 @@ export function WindowsStoryStrip({token,me,hidden,children}){
  const key='volna.desktop.storyViews.'+me.id;
  const [viewed,setViewed]=useState(()=>readIds(key));
  const [feed,setFeed]=useState([]),[current,setCurrent]=useState(null);
+ const rememberSeen=id=>{
+  if(!Number.isSafeInteger(id)||id<1)return;
+  const ids=[...new Set([...readIds(key),id])].slice(-500);
+  try{localStorage.setItem(key,JSON.stringify(ids));}catch{}
+  setViewed(previous=>previous.includes(id)?previous:[...previous,id].slice(-500));
+ };
  const showing=useRef(null);
  showing.current=feed.find(s=>s.id===current);
  useEffect(()=>{
@@ -245,7 +251,10 @@ export function WindowsStoryStrip({token,me,hidden,children}){
   }
   function schedule(){clearTimeout(timer);timer=setTimeout(load,80);}
   function event({detail}){
-   if(detail?.type==='stories'){
+   if(detail?.type==='story-seen'&&detail.user_id===me.id){
+    rememberSeen(detail.story_id);
+    setFeed(rows=>rows.map(s=>s.id===detail.story_id?{...s,seen:true}:s));
+   }else if(detail?.type==='stories'){
     // A GET started before the deletion may finish after it. Invalidate its
     // request and the affected story before any asynchronous refresh.
     controller?.abort();
@@ -283,11 +292,29 @@ export function WindowsStoryStrip({token,me,hidden,children}){
   },Math.max(0,next-Date.now()+10));
   return()=>clearTimeout(timeout);
  },[feed]);
+ // Also migrate active stories read before server receipts were available.
+ // A failed POST stays pending locally and is retried on the next feed refresh.
+ useEffect(()=>{
+  const controller=new AbortController();
+  const pending=feed.filter(s=>s.seen===false&&s.user_id!==me.id&&viewed.includes(s.id)&&s.expires>Date.now());
+  const send=async()=>{
+   for(const {id} of pending){
+    if(controller.signal.aborted)return;
+    try{
+     await request('/stories/'+id+'/seen',token,{},controller.signal);
+     if(!controller.signal.aborted){
+      setFeed(rows=>rows.map(s=>s.id===id?{...s,seen:true}:s));
+      return;
+     }
+    }catch{if(!controller.signal.aborted)return;}
+   }
+  };
+  send();
+  return()=>controller.abort();
+ },[feed,viewed,token,me.id]);
  function markSeen(id){
-  if(viewed.includes(id))return;
-  const ids=[...new Set([...readIds(key),...viewed,id])].slice(-500);
-  setViewed(ids);
-  try{localStorage.setItem(key,JSON.stringify(ids));}catch{}
+  if(viewed.includes(id)||feed.some(s=>s.id===id&&(s.seen||s.user_id===me.id)))return;
+  rememberSeen(id);
  }
  if(hidden)return null;
  if(!feed.length)return children;
@@ -298,7 +325,7 @@ export function WindowsStoryStrip({token,me,hidden,children}){
  }
  const groups=[...authors.values()].map(rows=>rows.reverse());
  const sequence=groups.flat();
- const unread=s=>s.user_id!==me.id&&!viewed.includes(s.id);
+ const unread=s=>s.user_id!==me.id&&!s.seen&&!viewed.includes(s.id);
  const total=sequence.filter(unread).length;
  const index=sequence.findIndex(s=>s.id===current);
  const story=sequence[index]?.expires>Date.now()?sequence[index]:null;
