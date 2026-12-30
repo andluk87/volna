@@ -66,7 +66,10 @@ try{
  await page.addInitScript(session=>{
   localStorage.setItem('volna.notification.onboarding.done','true');
   const noop=()=>()=>{};
-  window.volnaDesktop={platform:'win32',windowFrame:'overlay',loadAccounts:async()=>({selected:session.user.id,accounts:[session]}),saveAccounts:async()=>{},setWindowTheme:async()=>{},onShortcut:noop,onOpenChat:noop,onShowCall:noop,onUpdate:noop,updateState:async()=>null,unreadCount:async()=>{},notifyMessage:async()=>{},callState:async()=>{},notificationStatus:async()=>({systemEnabled:true})};
+  window.volnaDesktop={platform:'win32',
+   watchDownload:async url=>url.startsWith('blob:')?'test-handle':null,
+   onDownloadFinished:callback=>{window.__finish=callback;return()=>{};},
+   revealDownload:async id=>{window.__revealed=id;return true;},windowFrame:'overlay',loadAccounts:async()=>({selected:session.user.id,accounts:[session]}),saveAccounts:async()=>{},setWindowTheme:async()=>{},onShortcut:noop,onOpenChat:noop,onShowCall:noop,onUpdate:noop,updateState:async()=>null,unreadCount:async()=>{},notifyMessage:async()=>{},callState:async()=>{},notificationStatus:async()=>({systemEnabled:true})};
  },alice);
  const gets=[],posts=[];
  let active=0,peak=0,uploading=0,concurrent=0;
@@ -147,6 +150,16 @@ try{
   const result=await downloaded;
   assert.equal(result.suggestedFilename(),inputs[0].name);
   assert.deepEqual(await readFile(await result.path()),inputs[0].buffer);
+  await page.evaluate(()=>window.__finish({state:'completed',handle:'test-handle'}));
+  const savedDocument=cards.first().getByRole('button',{name:'Показать в папке',exact:true});
+  await savedDocument.click();
+  await page.waitForFunction(()=>window.__revealed==='test-handle');
+  await page.evaluate(()=>{window.__revealed=null;});
+  await savedDocument.click({button:'right'});
+  await expect(page.getByRole('menuitem',{name:'Сохранить как…',exact:true})).toBeVisible();
+  await page.getByRole('menuitem',{name:'Показать в папке',exact:true}).click();
+  await page.waitForFunction(()=>window.__revealed==='test-handle');
+  assert.equal(requested().length,1);
   // A slow transfer remains cancellable. Closing it must not trigger a save.
   let resume;
   const wait=new Promise(resolve=>{resume=resolve;});
@@ -222,12 +235,15 @@ try{
  // the dialog should upload replacements or change the messages' IDs.
  const album=page.locator('.messages .media-album').last();
  const ids=async()=>album.locator('article[data-message-id]').evaluateAll(nodes=>nodes.map(el=>Number(el.dataset.messageId)));
+ await page.locator('.chat-row.active .dialog-media canvas[data-ready]').nth(2).waitFor();
  const original=await ids(),swapped=[original[1],original[0],original[2]];
  const dialog=page.getByRole('dialog',{name:'Изменить порядок',exact:true});
  const cells=dialog.locator('.windows-order-cell');
  const openOrder=async()=>{
   await album.locator('.image-open').first().click({button:'right'});
   await page.getByRole('menuitem',{name:'Редактировать',exact:true}).click();
+  await page.getByLabel('Действия с медиа',{exact:true}).click();
+  if(process.env.VOLNA_MEDIA_SHOTS)await page.screenshot({path:process.env.VOLNA_MEDIA_SHOTS+'/edit.png'});
   await page.getByRole('button',{name:'Изменить порядок',exact:true}).click();
   await expect(cells).toHaveCount(3);
   await expect(cells.locator('img')).toHaveCount(3);
@@ -249,6 +265,23 @@ try{
  await saveOrder(original);
  assert.equal(posts.length,3);
  console.log('PASS sent album order via keyboard and drag without re-uploading');
+ const toggleCover=async name=>{
+  await album.locator('.image-open').first().click({button:'right'});
+  await page.getByRole('menuitem',{name:'Редактировать',exact:true}).click();
+  await page.getByLabel('Действия с медиа',{exact:true}).click();
+  await page.getByRole('button',{name,exact:true}).click();
+ };
+ await toggleCover('Скрыть под спойлер');
+ await expect(album.locator('.spoiler-cover')).toHaveCount(3);
+ await expect(album.locator('.image-open img')).toHaveCount(0);
+ await album.locator('.spoiler-cover').first().click();
+ await expect(album.locator('.image-open img')).toHaveCount(1);
+ await expect(album.locator('.spoiler-cover')).toHaveCount(2);
+ await toggleCover('Снять спойлер');
+ await expect(album.locator('.image-open img')).toHaveCount(3);
+ assert.deepEqual(await ids(),original);
+ assert.equal(posts.length,3);
+ console.log('PASS spoiler toggle, reveal and restore without uploading media again');
  // The user keeps scrolling while an older page is on the wire.
  let resume;
  const hold=new Promise(r=>resume=r);

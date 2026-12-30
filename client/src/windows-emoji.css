@@ -1,0 +1,165 @@
+/* Windows composer. Reaction menus and phone keyboards have their own geometry. */
+:root[data-desktop=true] .composer .emoji-panel.windows-expression-panel {
+  --pick-hover:color-mix(in srgb,var(--muted) 15%,transparent);
+  --pick-accent:var(--desktop-blue,var(--accent));
+  --pick-buttons:34px;
+  display:flex;
+  flex-direction:column;
+  gap:0;
+  overflow:hidden;
+  padding:0;
+  border:0;
+  background:var(--panel);
+  color:var(--text);
+  contain:layout paint;
+  isolation:isolate;
+}
+.windows-expression-panel:has(.win-pick-buttons>:nth-child(2)){--pick-buttons:62px!important}
+.windows-expression-panel:has(.win-pick-buttons>:nth-child(3)){--pick-buttons:90px!important}
+.emoji-panel.windows-expression-panel button {cursor:pointer;min-width:0;padding:0;border-radius:5px;line-height:1;background:transparent;color:inherit}
+.emoji-panel.windows-expression-panel button:hover {background:var(--pick-hover);color:var(--text)}
+.emoji-panel.windows-expression-panel button:focus-visible {outline-offset:-2px;outline:2px solid var(--pick-accent)}
+.emoji-panel.windows-expression-panel svg {display:block;width:20px;height:20px}
+.emoji-panel.windows-expression-panel p {margin:14px 5px;text-align:center;font-size:13px;color:var(--muted)}
+.win-pick-tabs {display:flex;flex:0 0 43px;border-bottom:1px solid var(--border);color:var(--muted)}
+.emoji-panel .win-pick-tabs button {
+  flex:1;
+  font-size:13px;
+  font-weight:600;
+  display:flex;
+  justify-content:center;
+  align-items:stretch;
+  border-radius:0;
+}
+.win-pick-tabs span {display:flex;align-items:center;position:relative;padding-inline:3px}
+.win-pick-tabs span::after {content:"";position:absolute;inset:auto 0 -1px;height:3px;border-radius:3px 3px 0 0}
+.emoji-panel.windows-expression-panel .win-pick-tabs button[aria-selected=true] {color:var(--pick-accent)}
+.win-pick-tabs [aria-selected=true] span::after {background:var(--pick-accent)}
+
+.win-pick-scroll {
+  min-height:0;
+  flex:1;
+  overflow:hidden auto;
+  overscroll-behavior:contain;
+  overflow-anchor:none;
+  scrollbar-width:thin;
+  scrollbar-color:color-mix(in srgb,var(--muted) 36%,transparent) transparent;
+}
+.emoji-panel.windows-expression-panel .win-pick-search {
+  height:33px;
+  margin:10px 8px;
+  border-radius:18px;
+  display:flex;
+  flex-shrink:0;
+  align-items:center;
+  gap:5px;
+  padding:0 4px 0 10px;
+  color:var(--muted);
+  background:var(--input);
+}
+.emoji-panel .win-pick-search:focus-within {box-shadow:inset 0 0 0 1px var(--pick-accent)}
+.emoji-panel.windows-expression-panel .win-pick-search input {min-width:48px;flex:1;padding:4px 3px;font-size:13px;line-height:20px;color:var(--text);outline:none;border:0;box-shadow:none;background:none}
+.win-pick-search input::placeholder {color:var(--muted)}
+.emoji-panel .win-pick-search>svg {width:17px;height:17px;flex-shrink:0}
+.emoji-panel .win-pick-search button {flex:0 0 28px;height:27px;display:grid;place-items:center}
+.win-pick-moods {
+  display:flex;
+  align-items:center;
+  overflow-x:auto;
+  overscroll-behavior:contain;
+  flex:0 1 57%;
+  gap:2px;
+  opacity:.75;
+  scrollbar-width:none;
+  mask-image:linear-gradient(to right,#000 90%,transparent);
+}
+.win-pick-search:has(input:focus) .win-pick-moods {display:none}
+
+.win-pick-rows {position:relative;margin:0 7px}
+.win-pick-row,.win-pick-heading {position:absolute;right:0;left:0;display:grid;grid-template-columns:repeat(var(--pick-columns),minmax(0,1fr));height:35px}
+.win-pick-heading {display:flex;height:30px;font-weight:600;font-size:13px;color:var(--muted);padding:4px 5px 0 8px;align-items:center;justify-content:space-between}
+.emoji-panel.windows-expression-panel .win-pick-heading button {height:25px;padding:4px}
+.emoji-panel .win-pick-heading svg {width:16px;height:16px}
+.win-emoji-cell {position:relative;min-width:0}
+.emoji-panel.windows-expression-panel .win-emoji-cell .unicode-choice {width:100%;height:34px;border-radius:6px;display:grid;place-content:center;font-size:22px}
+.emoji-panel.windows-expression-panel button.win-star {
+  position:absolute;right:0;bottom:0;
+  width:16px;height:16px;
+  font:14px/16px var(--plain-app-font,Arial),sans-serif;
+  color:var(--text);border-radius:50%;
+  background:color-mix(in srgb,var(--panel) 90%,transparent);
+}
+.emoji-panel.windows-expression-panel button.win-star[aria-pressed=true] {color:#ebad21}
+.win-pick-options {display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px;padding:6px 12px 4px;color:var(--muted);font-size:12px}
+.win-pick-options select {background:var(--input);color:var(--text);border:0;border-radius:5px;padding:4px 6px;font-size:12px;max-width:126px}
+.emoji-panel.windows-expression-panel .win-pick-options button {padding:4px;color:var(--pick-accent);font-size:12px}
+.win-pick-options small {font-size:11px}
+
+.emoji-panel.windows-expression-panel .win-pick-rail,.emoji-panel.windows-expression-panel .win-pick-buttons {
+  border-top:1px solid var(--border);
+  background:var(--panel);
+  display:flex;
+  gap:2px;
+  align-items:center;
+  flex:0 0 36px;
+  height:36px;
+  padding:2px 4px;
+  scrollbar-width:none;
+  overscroll-behavior:contain;
+  color:var(--muted);
+  margin:0 var(--pick-buttons) 0 0;
+  overflow-x:auto;
+  overflow-y:hidden;
+}
+.emoji-panel.windows-expression-panel .win-pick-buttons {position:absolute;right:0;bottom:0;margin-right:0}
+.emoji-panel.windows-expression-panel .win-pick-rail button,.emoji-panel.windows-expression-panel .win-pick-buttons button {
+  display:grid;place-items:center;flex:0 0 27px;height:28px;font-size:17px;
+}
+.emoji-panel.windows-expression-panel .win-pick-buttons button {flex:0 0 26px;width:26px}
+.emoji-panel.windows-expression-panel .win-pick-buttons svg {width:18px;height:18px}
+.emoji-panel.windows-expression-panel .win-pick-rail button[aria-pressed=true] {background:var(--pick-hover);color:var(--text)}
+.emoji-panel.windows-expression-panel:has(.emoji-catalog) {padding-bottom:36px}
+.emoji-panel.windows-expression-panel .emoji-catalog button {padding:5px;line-height:1.2}
+.win-media-grid {display:grid;gap:4px;margin:0 9px 8px;grid-template-columns:repeat(5,minmax(0,1fr))}
+.win-media-grid.win-media-gif {grid-template-columns:repeat(3,minmax(0,1fr));gap:2px}
+.win-pick-tile {position:relative;aspect-ratio:1;min-width:0}
+.emoji-panel.windows-expression-panel .win-pick-tile .expression-tile {
+  display:grid;place-items:center;
+  width:100%;height:100%;
+  border-radius:4px;
+  overflow:hidden;
+  padding:2px;
+}
+.win-pick-tile .expression-tile :is(img,video) {width:100%;height:100%;min-width:0;min-height:0;object-fit:contain;pointer-events:none}
+.win-media-gif .win-pick-tile {aspect-ratio:4/3}
+.emoji-panel.windows-expression-panel .win-media-gif .expression-tile {padding:0;border-radius:1px;background:var(--input)}
+.win-media-gif .expression-tile :is(img,video){object-fit:cover}
+.emoji-panel.windows-expression-panel .win-pick-tile button.win-star {width:22px;height:22px;right:2px;bottom:2px;font-size:17px}
+.win-pick-tile:not(:hover,:focus-within) button.win-star:not([aria-pressed=true]) {opacity:0}
+.win-pick-tile .expression-tile:has(span) {background:var(--input)}
+.win-pick-tile .expression-tile span {font-size:20px;opacity:.5}
+.win-media-grid>p,.win-media-grid>button {grid-column:1/-1;min-height:28px}
+.win-media-peek {
+  position:absolute;
+  inset:43px 0 36px;
+  pointer-events:none;
+  display:flex;
+  gap:12px;
+  flex-direction:column;
+  justify-content:center;
+  align-items:center;
+  background:color-mix(in srgb,var(--panel) 90%,transparent);
+  font-size:14px;
+  z-index:2;
+}
+.win-media-peek :is(img,video) {width:80%;height:76%;min-height:0;object-fit:contain}
+.win-media-peek strong {max-width:95%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media (prefers-reduced-motion:no-preference) {
+  [data-animations=true] .win-pick-tabs [aria-selected=true] span::after {animation:win-underline .13s ease-out}
+  [data-animations=true] .win-media-peek {animation:win-peek .12s ease-out}
+  [data-animations=true] .win-pick-tile .expression-tile :is(img,video) {animation:win-media-in .15s ease-out}
+  [data-animations=true] .win-emoji-cell .unicode-choice {transition:background .1s}
+  @keyframes win-underline {from{scale:.45 1}to{scale:1}}
+  @keyframes win-peek {from{opacity:0;scale:.94}to{opacity:1;scale:1}}
+  @keyframes win-media-in {from{opacity:.2}to{opacity:1}}
+}

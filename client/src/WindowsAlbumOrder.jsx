@@ -111,25 +111,55 @@ function OrderDialog({message,token,onClose,onSaved}){
  </Dialog>;
 }
 
-export default function WindowsAlbumOrder({message,messages,token,onCancel,onSaved}){
- const [open,setOpen]=useState(false);
+export default function WindowsAlbumOrder({message,messages,token,onCancel}){
  const current=messages.find(m=>m.id===message.id)||message;
  const file=current.attachment;
  const preview=file&&/^(image|video)\//.test(file.mime);
  const hint=preview?(file.mime.startsWith('image/')?'Фотография':'Видео'):file?.name||'Сообщение';
  return <div className="windows-edit-context">
   <Icon name="edit"/>
-  {preview&&<span className="windows-edit-picture"><Thumbnail message={current} token={token}/></span>}
+  {preview&&!current.media_spoiler&&<span className="windows-edit-picture"><Thumbnail message={current} token={token}/></span>}
   <div className="windows-edit-copy"><strong>Редактирование</strong><span>{current.text||hint}</span></div>
-  {current.album_id&&!current.deleted_at&&<button type="button" className="windows-order-open"
-   aria-label="Изменить порядок" title="Изменить порядок" onClick={()=>setOpen(true)}>
-   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>
-    <path d="M14 4h3q3 0 3 3v3m-3-3 3 3 3-3M10 20H7q-3 0-3-3v-3m-3 3 3-3 3 3"/>
-   </svg>
-   <span>Изменить порядок</span>
-  </button>}
   <button type="button" className="windows-edit-cancel" aria-label="Отменить редактирование" onClick={onCancel}><Icon name="close"/></button>
-  {open&&<OrderDialog message={current} token={token} onClose={()=>setOpen(false)} onSaved={onSaved}/>}
  </div>;
+}
+
+export function WindowsMediaEditMenu({message,token,onError,onSaved,disabled}){
+ const [open,setOpen]=useState(false),[saving,setSaving]=useState(false);
+ const menu=useRef(null),task=useRef(null);
+ const covered=!!message.media_spoiler;
+ useEffect(()=>()=>task.current?.abort(),[]);
+ function close(){if(menu.current)menu.current.open=false;}
+ async function spoiler(){
+  if(task.current)return;
+  close();
+  const controller=task.current=new AbortController();
+  setSaving(true);
+  try{
+   const rows=await request('/messages/'+message.id+'/media-spoiler',token,{hidden:!covered},controller.signal);
+   if(!controller.signal.aborted)onSaved(rows,covered?'Спойлер снят':'Медиа скрыто под спойлером');
+  }catch(e){if(!controller.signal.aborted)onError(e.message||'Не удалось изменить видимость');}
+  finally{if(!controller.signal.aborted){task.current=null;setSaving(false);}}
+ }
+ return <>
+  <details ref={menu} className="app-menu attach-menu edit-media-menu" onKeyDown={e=>{
+    if(e.key==='Escape'){e.preventDefault();e.stopPropagation();close();menu.current.querySelector('summary').focus();}
+   }}>
+   <summary aria-label="Действия с медиа" title="Действия с медиа">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+     <rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>
+     <path d="M14 4h3q3 0 3 3v3m-3-3 3 3 3-3M10 20H7q-3 0-3-3v-3m-3 3 3-3 3 3"/>
+    </svg>
+   </summary>
+   <div className="app-menu-content">
+    {message.album_id&&<button type="button" disabled={saving||disabled} onClick={()=>{close();setOpen(true);}}><svg viewBox="0 0 24 24" stroke="currentColor" fill="none" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+     <rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>
+     <path d="M14 4h3q3 0 3 3v3m-3-3 3 3 3-3M10 20H7q-3 0-3-3v-3m-3 3 3-3 3 3"/>
+    </svg>Изменить порядок</button>}
+    <button type="button" disabled={saving||disabled} onClick={spoiler}><Icon name={covered?'check':'photo'}/>{covered?'Снять спойлер':'Скрыть под спойлер'}</button>
+    <small>В старых и мобильных клиентах медиа может быть видно сразу.</small>
+   </div>
+  </details>
+  {open&&<OrderDialog message={message} token={token} onClose={()=>setOpen(false)} onSaved={onSaved}/>}
+ </>;
 }

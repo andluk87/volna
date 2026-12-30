@@ -53,7 +53,7 @@ export default function MessageMenu(props){
   const root=popup.current,details=owner.current,conversation=details.closest('.conversation');
   const position=()=>{
    const viewport=window.visualViewport;
-   const size={viewportTop:document.querySelector('.desktop-titlebar')?.getBoundingClientRect().bottom||0,x:point.x,y:point.y,width:expanded?320:windows?276:268,height:0,viewportWidth:viewport?.width||innerWidth,viewportHeight:viewport?.height||innerHeight,bounds:conversation?.getBoundingClientRect()};
+   const size={viewportTop:document.querySelector('.desktop-titlebar')?.getBoundingClientRect().bottom||0,x:point.x,y:point.y,width:expanded?320:windows?(props.saved?302:276):268,height:0,viewportWidth:viewport?.width||innerWidth,viewportHeight:viewport?.height||innerHeight,bounds:conversation?.getBoundingClientRect()};
    const initial=fitMessagePopup(size);root.style.width=initial.width+'px';root.style.maxHeight=initial.maxHeight+'px';
    const fitted=fitMessagePopup({...size,height:root.getBoundingClientRect().height});
    root.style.left=fitted.left+'px';root.style.top=fitted.top+'px';root.dataset.positioned='true';
@@ -77,10 +77,10 @@ export default function MessageMenu(props){
   const escape=event=>{if(event.key!=='Escape')return;event.preventDefault();event.stopPropagation();if(expanded)setExpanded(false);else{close();details.querySelector('summary')?.focus({preventScroll:true});}};
   window.addEventListener('keydown',escape,true);
   return()=>{mounted?.disconnect();observer.disconnect();window.removeEventListener('resize',position);window.visualViewport?.removeEventListener('resize',position);window.removeEventListener('keydown',escape,true);};
- },[open,expanded,close,point,windows,allowedReactions===null]);
+ },[open,expanded,close,point,windows,props.saved,allowedReactions===null]);
  const action=(callback)=>()=>{close();callback();};
  const own=message.sender_id===meId;
- const quick=windows&&!message.album_id&&(allowedReactions??quickReactions)?.[0];
+ const quick=windows&&!message.album_id&&(allowedReactions??(props.saved?['💡']:quickReactions))?.[0];
  const picked=quick&&message.reactions?.some(r=>r.user_id===meId&&r.emoji===quick);
  return <><details ref={owner} className="message-actions" data-menu-owner={id} onToggle={toggle}>
   <summary onPointerDown={captureSelection} aria-label={'Действия сообщения '+message.id} aria-haspopup={windows?'menu':undefined} aria-controls={windows&&open?id:undefined} aria-expanded={open}><Icon name="more"/></summary>
@@ -93,7 +93,7 @@ export default function MessageMenu(props){
    data-windows-menu={windows||undefined} onKeyDown={windows?windowsMenuKeys:undefined} tabIndex={windows?-1:undefined}
    onContextMenu={windows?event=>{event.stopPropagation();if(!event.target.closest('input'))event.preventDefault();}:undefined}>
   {expanded&&allowedReactions===null?<EmojiPicker reaction onPick={react} onClose={collapse}/>:windows?
-   <WindowsMessageActions {...props} selectedQuote={selectedQuote} close={close} react={react} expanded={expanded} setExpanded={setExpanded}/>:<>
+   <WindowsMessageActions {...props} documentButton={owner.current?.closest('article')?.querySelector('button.windows-document')} selectedQuote={selectedQuote} close={close} react={react} expanded={expanded} setExpanded={setExpanded}/>:<>
    <div className="reaction-picker message-quick-reactions" role="toolbar" aria-label="Быстрые реакции">
     {(allowedReactions===null?quickReactions:allowedReactions).slice(0,expanded?24:6).map(emoji=><button type="button" key={emoji} aria-label={'Реакция '+emoji} aria-pressed={message.reactions?.some(r=>r.emoji===emoji&&r.user_id===meId)||false} onClick={()=>react(emoji)}>{emoji}</button>)}
     {(allowedReactions===null||allowedReactions.length>6)&&<button type="button" className="reaction-expand" aria-label="Другие реакции" title="Другие реакции" aria-expanded={expanded} onClick={()=>setExpanded(true)}><Icon name="down"/></button>}

@@ -1,0 +1,33 @@
+.conversation:has(>.windows-voice-bar)>.music-topbar{display:none}
+.windows-voice-bar{
+ height:36px;flex:none;display:flex;align-items:center;padding:0 10px 1px;position:relative;
+ z-index:12;background:var(--panel);color:var(--muted);font:12px 'Segoe UI',sans-serif;
+}
+.windows-voice-bar button{
+ display:grid;place-items:center;min-width:24px;height:30px;background:none;border:0;
+ color:var(--thread-control,var(--accent));padding:0 3px;border-radius:4px;
+}
+.windows-voice-bar button:disabled{opacity:.42}
+.windows-voice-bar button:enabled:hover{background:color-mix(in srgb,var(--accent) 12%,transparent)}
+.windows-voice-bar svg{width:16px;height:16px}
+.windows-voice-bar .voice-origin{
+ flex:1;display:block;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+ padding-inline:8px;color:var(--text);font-size:12px
+}
+.windows-voice-bar .voice-origin b{font-weight:600}
+.windows-voice-bar .bar-rate{font-size:12px;font-weight:600;min-width:34px}
+.windows-voice-bar time{margin-right:12px;font-variant-numeric:tabular-nums}
+.windows-voice-bar>div{position:relative}
+.windows-voice-bar>div input{
+ position:absolute;top:31px;right:-34px;width:148px;margin:0;padding:12px;background:var(--panel);
+ box-shadow:0 4px 14px #0004;border-radius:6px;accent-color:var(--accent);cursor:pointer
+}
+.windows-voice-bar>input{
+ position:absolute;bottom:-2px;left:0;width:100%;height:7px;appearance:none;margin:0;padding:0;
+ background:linear-gradient(90deg,var(--accent) var(--pos),var(--border) var(--pos)) center / 100% 1px no-repeat;
+ cursor:pointer;border:0;outline-offset:1px
+}
+.windows-voice-bar>input:is(:hover,:focus-visible){background-size:100% 3px}
+.windows-voice-bar>input::-webkit-slider-thumb{appearance:none;width:1px;height:1px}
+.windows-voice-bar>input:is(:hover,:focus-visible)::-webkit-slider-thumb{width:9px;height:9px;background:var(--accent);border-radius:50%}
+@media(max-width:450px){.windows-voice-bar{padding-inline:3px}.windows-voice-bar time{margin-right:3px}}

@@ -73,6 +73,9 @@ try{
  await menu.click();await theme.click();await page.mouse.move(640,170);
  await page.waitForFunction(()=>document.documentElement.dataset.theme==='dark');
  await snapshot('welcome');
+ assert.equal(await sidebar.locator('.dialog-shortcuts button').count(),3);
+ // The new-message button cannot steal clicks from a chat during scrolling.
+ await page.waitForFunction(()=>getComputedStyle(document.querySelector('.desktop-write')).pointerEvents==='none');
  for(const [kind,label] of [['file','Документы.zip'],['voice','Голосовое сообщение'],['photo','Фото']]){
   const media=sidebar.locator('.dialog-media[data-kind='+kind+']');
   assert.equal((await media.textContent()).trim(),label);
@@ -85,11 +88,32 @@ try{
  await accountList.click();await drawer.getByRole('button',{name:'Добавить аккаунт'}).waitFor();
  await page.keyboard.press('Escape');await drawer.waitFor({state:'hidden'});
  await menu.click();assert.equal(await accountList.getAttribute('aria-expanded'),'false');
+ await drawer.getByRole('button',{name:'Установить эмодзи-статус'}).click();
+ const status=page.getByRole('dialog',{name:'Эмодзи-статус',exact:true});
+ await status.getByRole('button',{name:'🌊',exact:true}).click();
+ await status.getByRole('button',{name:'Сохранить',exact:true}).click();
+ await status.waitFor({state:'hidden'});
+ assert.equal((await request('/me')).emoji_status,'🌊');
+ await menu.click();
+ assert.match(await drawer.locator('.menu-account strong').innerText(),/🌊/);
+ await drawer.getByRole('button',{name:'Изменить эмодзи-статус'}).click();
+ await status.getByRole('button',{name:'Убрать статус',exact:true}).click();
+ await status.waitFor({state:'hidden'});
+ assert.equal((await request('/me')).emoji_status,undefined);
+ await menu.click();
+ await drawer.getByRole('button',{name:/О программе/}).click();
+ await page.getByRole('dialog',{name:'О программе',exact:true}).waitFor();
+ await page.keyboard.press('Escape');
+ await menu.click();
  await theme.click();await page.waitForFunction(()=>document.documentElement.dataset.theme==='light');
  const foldersButton=rail.getByRole('button',{name:'Редактировать папки',exact:true});
  const placement=async(name,orientation)=>{
   await foldersButton.click();
   const dialog=page.getByRole('dialog',{name:'Настройки',exact:true});
+  if(orientation==='horizontal'){
+   await dialog.getByText('Только значки',{exact:true}).click();
+   await dialog.getByText('Теги для чатов',{exact:true}).click();
+  }
   await dialog.getByText(name,{exact:true}).click();
   await page.waitForFunction(value=>document.querySelector('.desktop-folder-rail')?.getAttribute('aria-orientation')===value,orientation);
   await page.keyboard.press('Escape');
@@ -100,6 +124,9 @@ try{
  await page.reload({waitUntil:'domcontentloaded',timeout:45000});await rail.waitFor();
  assert.equal(await rail.getAttribute('aria-orientation'),'horizontal');
  assert.equal(await rail.evaluate(node=>getComputedStyle(node).flexDirection),'row');
+ assert.equal(await rail.getAttribute('data-display'),'icons');
+ await tab(rail,'Работа').click();await sidebar.locator('.chat-folder-tag').filter({hasText:'Работа'}).waitFor();
+ await tab(rail,'Все чаты').click();
  await snapshot('top-folders');
  await placement('Слева от чатов','vertical');
  await page.setViewportSize({width:1220,height:806});
@@ -118,6 +145,16 @@ try{
  await tab(rail,'Все чаты').press('Shift+F10');
  await sidebar.getByRole('menuitem',{name:'Скрывать чаты из папок'}).click();
  assert.equal(await rows.count(),9);
+ const unreadRow=rows.filter({hasText:'Вера Павлова'});
+ await unreadRow.click({button:'right'});
+ await sidebar.getByRole('button',{name:'В архив',exact:true}).click();
+ const archive=sidebar.locator('.archive-entry:has(.archive-avatar)');
+ await archive.waitFor();assert.match(await archive.innerText(),/Вера Павлова/);
+ assert.equal(await archive.locator('.badge').innerText(),'1');
+ await archive.click();await unreadRow.click({button:'right'});
+ await sidebar.getByRole('button',{name:'Вернуть из архива',exact:true}).click();
+ await unreadRow.waitFor({state:'hidden'});await sidebar.locator('.filter-return').click();
+ await unreadRow.waitFor();
  await rows.first().focus();await page.keyboard.press('ArrowDown');assert.ok(await rows.nth(1).evaluate(node=>node===document.activeElement));
  await input.click();await input.fill('Вера');await tab(sidebar,'Чаты').click();
  await input.press('ArrowDown');await input.press('ArrowDown');
@@ -139,6 +176,9 @@ try{
  assert.equal(await rows.count(),1);
  await page.keyboard.press('ArrowDown');assert.equal(await tab(rail,'Учёба').getAttribute('aria-selected'),'true');
  await tab(rail,'Все чаты').click();
+ await tab(rail,'Работа').dragTo(tab(rail,'Учёба'));
+ await page.waitForFunction(()=>document.querySelectorAll('.desktop-folder-rail [role=tab]')[1]?.getAttribute('aria-label')==='Учёба');
+ assert.equal((await request('/folders')).folders[0].name,'Учёба');
  await page.getByLabel('Настройки и действия',{exact:true}).click();
  await page.getByRole('switch',{name:'Ночной режим'}).click();await page.mouse.move(850,200);
  await page.waitForFunction(()=>getComputedStyle(document.querySelector('.chat-row.active')).backgroundColor==='rgb(43, 82, 120)');
@@ -148,6 +188,7 @@ try{
  await list.evaluate(node=>{node.scrollTop=node.scrollHeight;});
  const last=await rows.last().boundingBox(),button=await write.boundingBox(),bar=await footer.boundingBox();
  assert.ok(last.y+last.height<=button.y&&button.y+button.height<=bar.y);
+ await page.waitForFunction(()=>getComputedStyle(document.querySelector('.desktop-write')).pointerEvents==='auto');
  await write.click();await page.getByRole('dialog',{name:'Контакты',exact:true}).waitFor();await page.keyboard.press('Escape');
  await page.setViewportSize({width:460,height:580});await page.getByRole('dialog',{name:'Контакты',exact:true}).waitFor({state:'hidden'});
  await page.keyboard.press('Control+k');await input.waitFor();await input.fill('Вера');
@@ -155,7 +196,7 @@ try{
  await shot('narrow');
  assert.equal(await sidebar.evaluate(node=>node.scrollWidth<=node.clientWidth),true);
  assert.deepEqual(errors,[]);
- console.log('PASS Windows dialog list, keyboard search, recent chats, folders, update footer and light, dark and narrow layouts');
+ console.log('PASS Windows dialog list, emoji status, archive, folder reordering, keyboard search, recent chats, folders, update footer and light, dark and narrow layouts');
 } catch(error){
  if(page){await page.screenshot({path:dir+'/failure.png'});console.error(errors,await page.locator('body').innerText().then(text=>text.slice(0,350)));}
  throw error;

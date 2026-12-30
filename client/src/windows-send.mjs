@@ -18,6 +18,25 @@ export function windowsSelection(incoming,previous=[],media=true){
  return [...previous.map(item=>({...item,windowsMode:mode})),...next];
 }
 
+export function zipSelection(items,onProgress,signal){
+ signal.throwIfAborted();
+ return new Promise((resolve,reject)=>{
+  const worker=new Worker(new URL('./windows-zip-worker.mjs',import.meta.url),{type:'module'});
+  function finish(file,error){
+   worker.terminate();signal.removeEventListener('abort',cancel);
+   if(error)reject(error);else resolve(file);
+  }
+  function cancel(){finish(null,signal.reason);}
+  signal.addEventListener('abort',cancel,{once:true});
+  worker.onerror=()=>finish(null,Error('Не удалось создать архив'));
+  worker.onmessage=({data})=>{
+   if(data.index)onProgress(data.index,items.length);
+   else finish(data.file,data.error?Error(data.error):null);
+  };
+  worker.postMessage(items.map(item=>item.raw));
+ });
+}
+
 export async function materializeSelection(items,prepare,progress,signal){
  const ready=[];
  for(const item of items){

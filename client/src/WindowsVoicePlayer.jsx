@@ -1,7 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {Icon} from './ui';
 import {uploadSize} from './upload-transport.mjs';
-import {pendingWave,rates,savedVoiceRate,voiceTimeline,voiceWave} from './windows-voice.mjs';
+import {pendingWave,rates,readVolume,savedVoiceRate,voiceTimeline,voiceWave} from './windows-voice.mjs';
 import './windows-voice.css';
 
 function playNext(audio){
@@ -10,7 +10,7 @@ function playNext(audio){
  const voices=[...list.querySelectorAll('.voice-player[data-voice="true"] audio,.voice-placeholder')];
  const index=voices.indexOf(audio);
  const next=voices[index+1];
- if(index>=0&&next instanceof HTMLAudioElement)next.play().catch(()=>{});
+ if(index>=0&&next instanceof HTMLAudioElement){next.volume=readVolume();next.play().catch(()=>{});}
 }
 
 export default function WindowsVoicePlayer({url,sourceBlob,name='Голосовое сообщение',messageId,size=0,autoPlay=false,onAutoPlayHandled,children}){
@@ -35,12 +35,13 @@ export default function WindowsVoicePlayer({url,sourceBlob,name='Голосов�
    element.playbackRate=value;
    setSpeed(value);
   }
+  element.volume=readVolume();
   rate(savedVoiceRate());
   window.addEventListener('volna-audio-play',e=>{if(e instanceof CustomEvent&&e.detail!==element)stop();},{signal});
   window.addEventListener('volna-call-state',e=>{if(e instanceof CustomEvent&&e.detail?.active)stop();},{signal});
   window.addEventListener('volna-voice-speed',e=>{if(e instanceof CustomEvent)rate(e.detail);},{signal});
   window.addEventListener('storage',e=>{if(e.key==='volna.voiceSpeed')rate(savedVoiceRate());},{signal});
-  return()=>{controller.abort();stop();};
+  return()=>{controller.abort();stop();element.dispatchEvent(new Event('volna-voice-detach'));};
  },[url,size]);
 
  // The attachment decides whether the user explicitly requested playback.
@@ -62,6 +63,7 @@ export default function WindowsVoicePlayer({url,sourceBlob,name='Голосов�
   if(!element.paused&&!element.error){element.pause();return;}
   setError('');
   if(element.error)element.load();
+  element.volume=readVolume();
   try{await element.play();}
   catch(e){
    if(e.name!=='AbortError'&&element===audio.current){
@@ -77,7 +79,7 @@ export default function WindowsVoicePlayer({url,sourceBlob,name='Голосов�
  }
  const label=playing?'Приостановить аудио':'Воспроизвести аудио';
  return <div className="voice-player windows-voice" data-voice="true" data-transcribable={!!messageId}>
-  <audio ref={audio} src={url} preload="metadata"
+  <audio data-voice-id={messageId} ref={audio} src={url} preload="metadata"
    onPlay={e=>{
     if(e.currentTarget.paused)return;
     advance.current=true;setPlaying(true);setError('');

@@ -106,3 +106,64 @@
  .message-popup[data-windows-menu] .message-quick-reactions button span {transition:transform .12s}
  .message-popup[data-windows-menu] .message-quick-reactions button:is(:hover,:focus-visible) span {transform:translateY(-2px) scale(1.12)}
 }
+
+/* Saved messages use the user's reactions as searchable emoji tags. */
+.message-popup[data-windows-menu] > .message-quick-reactions[data-tags] {
+ grid-auto-flow:row;
+ grid-template-columns:repeat(9,minmax(0,1fr));
+ padding:5px 7px;
+ border-radius:18px;
+}
+.message-popup[data-windows-menu] > .message-quick-reactions[data-tags] small {
+ grid-column:1/-1;
+ text-align:center;
+ color:var(--muted);
+ font-size:11px;
+ line-height:15px;
+ padding-bottom:2px;
+}
+.message-popup[data-windows-menu] > .message-quick-reactions[data-tags] button {align-self:center;font-size:20px;max-width:31px}
+.message-popup[data-windows-menu] > .message-quick-reactions[data-tags] .reaction-expand {max-width:23px}
+.message-popup[data-windows-menu] > .message-quick-reactions[data-tags]+.message-menu {
+ width:min(246px,100%);align-self:center;border-radius:6px;padding:5px 0;
+}
+.message-popup[data-windows-menu] > .message-quick-reactions[data-tags]+.message-menu button {
+ gap:15px;
+ padding:6px 16px;
+ min-height:34px;
+ font-size:13px;
+ border-radius:0;
+}
+.desktop-chat-search .win-saved-tags {
+ flex:none;
+ display:flex;
+ gap:6px;
+ padding:0 12px 10px;
+ overflow-x:auto;
+ overscroll-behavior:contain;
+ scrollbar-width:thin;
+}
+.desktop-chat-search .win-saved-tags button {
+ flex:none;
+ border-radius:14px;
+ font-size:16px;
+ padding:4px 10px;
+ gap:5px;
+ background:var(--input);
+ color:var(--text);
+}
+.desktop-chat-search .win-saved-tags span {font-size:12px}
+.desktop-chat-search .win-saved-tags button:hover {background:var(--hover)}
+.desktop-chat-search .win-saved-tags button[aria-pressed=true] {background:var(--accent);color:white}
+
+[data-desktop=true] .messages .reactions button[data-emoji-tag] {
+ border-radius:8px;
+ clip-path:polygon(0 0,calc(100% - 8px) 0,100% 50%,calc(100% - 8px) 100%,0 100%);
+ padding:2px 8px 2px 7px;
+ display:inline-flex;
+ align-items:center;
+ gap:3px;
+}
+[data-desktop=true] .messages .reactions button[data-emoji-tag]::after {
+ content:"";width:4px;height:4px;border-radius:50%;background:var(--panel);
+}

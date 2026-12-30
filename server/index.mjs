@@ -2,7 +2,7 @@ import {callRequestBudget} from './call-request-budget.mjs';
 import {createCallLog} from './call-log.mjs';
 import {createPresence} from './presence.mjs';
 import {loginCodeMessages} from './login-code-messages.mjs';
-import {profilePosts} from './profile-posts.mjs';
+import {profilePosts,expireStories} from './profile-posts.mjs';
 import {accountAppearance} from './appearance.mjs';
 import {createNewsChannel} from './news.mjs';
 import http from 'node:http';
@@ -59,9 +59,10 @@ export function createApp({ pushSender, callLogOptions={}, callDebugOptions={}, 
   let loginCodeService;
   let diagnosticBot;
   const userById = (id,own=false) => {
-    const row=db.prepare('SELECT id,username,name,bio,avatar_id,avatar_hidden,phone,last_seen,first_name,last_name,profile_setup_required FROM users WHERE id=?').get(id);
+    const row=db.prepare('SELECT id,username,name,bio,avatar_id,avatar_hidden,phone,last_seen,first_name,last_name,profile_setup_required,emoji_status FROM users WHERE id=?').get(id);
     if(!row)return;
     const user={id:row.id,username:row.username,name:row.name,bio:row.bio,online:presenceService?.online(row.id)||false,last_seen:row.last_seen};
+    if(own&&row.emoji_status)user.emoji_status=row.emoji_status;
     if(own){user.phone=row.phone;user.first_name=row.first_name;user.last_name=row.last_name;user.profile_setup_required=!!row.profile_setup_required;}
     user.avatar_url=row.avatar_hidden?null:row.avatar_id?`/api/files/${row.avatar_id}`:null;
     return usernameService?.decorate(user)||user;
@@ -124,7 +125,7 @@ export function createApp({ pushSender, callLogOptions={}, callDebugOptions={}, 
   const handleFolders = folders({db,body,json,publish});
   const handleProfiles = profiles({db,uploads,auth,publish,userById,json,body});
   usernameService=usernames({db,body,json,userById,publish,uploads});
-  const handlePosts=profilePosts({db,auth,body,json,userById,publish});
+  const handlePosts=profilePosts({db,uploads,auth,body,json,userById,publish});
   let expressionService;
   const handleMessaging = messaging({db,uploads,auth,member,broadcast,userById,json,body,transcriber,expressions:()=>expressionService,serviceMessages:()=>loginCodeService,onMessage:row=>diagnosticBot?.message(row),isOnline:id=>presenceService.online(id),canSeePresence:(uid,id)=>contactService?.canSeePresence(uid,id)||false,publish});
   expressionService=expressions({db,uploads,body,json,member,publish});
@@ -149,6 +150,7 @@ export function createApp({ pushSender, callLogOptions={}, callDebugOptions={}, 
     loginCodeService.refresh();
     const now = Date.now(); for (const [key, entry] of limits) if (entry.until < now) limits.delete(key);
     phoneService.cleanup(); adminService.cleanup();callDebug.cleanup();
+    if(expireStories(db,now))handleMessaging.cleanupUnused();
     for (const list of streams.values()) for (const res of list) if (res.sessionExpires < now) res.end();
   }, 30000); cleanup.unref();
   const server = http.createServer(async (req, res) => {

@@ -2,6 +2,8 @@ import React,{useEffect,useRef,useState} from 'react';
 import {request} from './api';
 import {originalDraft} from './drafts.mjs';
 import Dialog from './Dialog';
+import {WindowsStoryDialog} from './WindowsStories';
+import WindowsWallpaper from './WindowsWallpaper';
 import {Icon} from './ui';
 
 function asText(row){
@@ -53,17 +55,24 @@ function ExportHistory({chat,token,onClose}){
  </Dialog>;
 }
 
-export default function WindowsChatActions({chat,token,drafts,chats,onSelect,onPoll,onList,onHistory,canPost}){
+export default function WindowsChatActions({me,wallpaper,chat,token,drafts,chats,onSelect,onPoll,onList,onHistory,canPost}){
  const [view,setView]=useState('');
  function run(action){return e=>{e.currentTarget.closest('details').open=false;action();};}
  const close=()=>setView('');
  const rows=view==='drafts'?chats.map(c=>[c,originalDraft(drafts[c.id])]).filter(([,d])=>d.text.trim()||d.file):[];
  return <>
+  {me&&<button onClick={run(()=>setView('story'))}>
+   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
+    <path d="M12 2a10 10 0 0 0 0 20M16 3l2 1m3 4 1 3m0 4-2 3m-3 3-1 .4M8 12h8m-4-4v8"/>
+   </svg>Опубликовать историю</button>}
+  {view==='story'&&<WindowsStoryDialog token={token} me={me} chats={chats} onClose={close}/>}
   <button onClick={run(()=>setView('drafts'))}><Icon name="edit"/>Черновики</button>
   {canPost&&<>
    <button onClick={run(onPoll)}><Icon name="poll"/>Создать опрос</button>
    <button onClick={run(onList)}><Icon name="check"/>Создать список</button>
   </>}
+  <button onClick={run(()=>setView('wallpaper'))}><Icon name="photo"/>Установить обои</button>
+  {view==='wallpaper'&&<WindowsWallpaper wallpaper={wallpaper} onClose={close}/>}
   <button onClick={run(()=>setView('export'))}><Icon name="history"/>Экспорт истории чата</button>
   <button onClick={run(()=>onHistory({chat,action:'clear-history'}))}><Icon name="archive"/>Очистить историю</button>
   <button className="danger" onClick={run(()=>onHistory({chat,action:'delete-chat'}))}><Icon name="trash"/>Удалить чат</button>

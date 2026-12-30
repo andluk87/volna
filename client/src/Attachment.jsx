@@ -15,7 +15,26 @@ import AudioPlayer from './AudioPlayer';
 import {shareMedia} from './media';
 import deferredPanel from './deferredPanel';
 const PhotoViewer=deferredPanel(()=>import('./PhotoViewer'));
-export default function Attachment({file,token,gallery=[],messageId=null,expressionKind=null}){
+import './media-spoiler.css';
+export default function Attachment({spoiler,...props}){
+ if(spoiler)return <Concealed key={props.file.id+'-'+props.messageId} {...props}/>;
+ return <VisibleAttachment {...props}/>;
+}
+
+function Concealed(props){
+ const [revealed,reveal]=useState(false);
+ if(revealed)return <VisibleAttachment {...props}/>;
+ // Leave both the original and the preview out of the media queue until reveal.
+ return <div className="attachment photo-attachment concealed-media">
+  <button type="button" className="spoiler-cover" aria-label="Показать скрытое вложение" onClick={e=>{e.stopPropagation();reveal(true);}}>
+   <span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
+    <path d="M2 12Q12 -3 22 12Q12 27 2 12ZM2 2l20 20"/><circle cx="12" cy="12" r="3"/>
+   </svg>Спойлер</span>
+  </button>
+ </div>;
+}
+
+function VisibleAttachment({file,token,gallery=[],messageId=null,expressionKind=null}){
  if(window.volnaDesktop?.platform==='win32'&&messageId&&!expressionKind&&!/^(image|audio|video)\//.test(file.mime)){
   return <WindowsDocument key={file.id} file={file} token={token} messageId={messageId}/>;
  }

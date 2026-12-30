@@ -1,4 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
+import {hasDownloaded,revealDownloaded} from './WindowsDocument';
 import {loadWindowsMedia} from './windows-media-loader';
 
 // A shared stroke weight keeps the small desktop actions legible at 100–150% scaling.
@@ -14,6 +15,7 @@ const paths={
  save:'M5 5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16l-7-5-7 5Z',
  select:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM8 12l3 3 5-6',
  delete:'M3 6h18M9 6V3h6v3m-10 0 1 13a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2l1-13M10 10v7m4-7v7',
+ folder:'M2.5 7V5a1 1 0 0 1 1-1H9l2 3h9a1.5 1.5 0 0 1 1.5 1.5V18a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2z M3 9.5h18',
  more:'m6 9 6 6 6-6'
 };
 function MenuIcon({name}){
@@ -44,7 +46,7 @@ async function clipboardImage(blob,signal){
  }finally{image.close();}
 }
 
-export default function WindowsMessageActions({message,token,quickReactions,allowedReactions=null,meId,canSend,canManage,canDelete,
+export default function WindowsMessageActions({documentButton,saved,message,token,quickReactions,allowedReactions=null,meId,canSend,canManage,canDelete,
  onSelect,onCopy,onReply,onQuote,onForward,onSave,onPin,onEdit,onDelete,selectedQuote,close,react,expanded,setExpanded}){
  const [copyError,setCopyError]=useState(false);
  const image=token&&!message.expression&&message.attachment?.mime?.startsWith('image/');
@@ -72,8 +74,18 @@ export default function WindowsMessageActions({message,token,quickReactions,allo
    if(current.current===task){current.current=null;setWorking('');}
   }
  }
- const choices=allowedReactions??quickReactions;
- const more=allowedReactions===null||choices.length>6;
+ const fileId=message.attachment?.id;
+ const [missing,setMissing]=useState(false);
+ async function locate(){
+  if(working)return;
+  setWorking('locate');
+  const found=await revealDownloaded(fileId);
+  setWorking('');
+  if(found)close();else setMissing(true);
+ }
+ const choices=allowedReactions??(saved?['💡','⭐','🔥','✍️','📅','⚡','📰','❓']:quickReactions);
+ const count=saved?8:6;
+ const more=allowedReactions===null||choices.length>count;
  const hasText=!!message.text?.trim();
  const own=message.sender_id===meId;
  const mine=new Set(message.reactions?.filter(r=>r.user_id===meId).map(r=>r.emoji));
@@ -84,10 +96,11 @@ export default function WindowsMessageActions({message,token,quickReactions,allo
   catch{setCopyError(true);}
  }
  return <>
-  {choices.length>0&&<div className="reaction-picker message-quick-reactions" role="toolbar" aria-label="Быстрые реакции">
-   {choices.slice(0,expanded?choices.length:6).map((emoji,index)=>{
-    const selected=mine.has(emoji),key=index<6?String(index+1):undefined;
-    return <button type="button" key={emoji} aria-label={'Реакция '+emoji} title={(selected?'Снять реакцию ':'Поставить реакцию ')+emoji+(key?' · '+key:'')}
+  {choices.length>0&&<div className="reaction-picker message-quick-reactions" role="toolbar" aria-label={saved?'Теги в избранном':'Быстрые реакции'} data-tags={saved||undefined}>
+   {saved&&!expanded&&<small>Добавьте эмодзи-тег для быстрого поиска</small>}
+   {choices.slice(0,expanded?choices.length:count).map((emoji,index)=>{
+    const selected=mine.has(emoji),key=index<count?String(index+1):undefined;
+    return <button type="button" key={emoji} aria-label={'Реакция '+emoji} title={(saved?(selected?'Снять тег ':'Добавить тег '):(selected?'Снять реакцию ':'Поставить реакцию '))+emoji+(key?' · '+key:'')}
      aria-pressed={selected} aria-keyshortcuts={key} onClick={()=>react(emoji)}><span aria-hidden="true">{emoji}</span></button>;
    })}
    {more&&<button type="button" className="reaction-expand" aria-label={expanded?'Свернуть реакции':'Другие реакции'}
@@ -96,20 +109,24 @@ export default function WindowsMessageActions({message,token,quickReactions,allo
   <div className="message-menu" role="menu" aria-label="Действия сообщения">
    {canSend&&<button role="menuitem" type="button" onClick={action(()=>onReply(selectedQuote))}><MenuIcon name="reply"/>{selectedQuote?'Ответить с цитатой':'Ответить'}</button>}
    {canSend&&onQuote&&!selectedQuote&&hasText&&<button role="menuitem" type="button" onClick={action(onQuote)}><MenuIcon name="quote"/>Выбрать фрагмент для цитаты</button>}
-   {own&&canSend&&!message.poll&&!message.checklist&&<button role="menuitem" type="button" onClick={action(onEdit)}><MenuIcon name="edit"/>Редактировать</button>}
+   {own&&canSend&&!message.poll&&!message.checklist&&<button role="menuitem" type="button" onClick={action(onEdit)}><MenuIcon name="edit"/>{saved?'Изменить':'Редактировать'}</button>}
    {canManage&&<button role="menuitem" type="button" onClick={action(onPin)}><MenuIcon name={message.pinned?'unpin':'pin'}/>{message.pinned?'Открепить':'Закрепить'}</button>}
    {image&&<>
     <button role="menuitem" type="button" onClick={()=>photoAction('save')} aria-disabled={!!working}><MenuIcon name="export"/>{working==='save'?'Загрузка фото…':'Сохранить как…'}</button>
     <button role="menuitem" type="button" onClick={()=>photoAction('copy')} aria-disabled={!!working} aria-keyshortcuts={!hasText?'Control+c':undefined}><MenuIcon name="copy"/>{working==='copy'?'Копирование…':'Копировать изображение'}</button>
     {imageError&&<div role="alert">{imageError}</div>}
    </>}
+   {fileId&&hasDownloaded(fileId)&&<button role="menuitem" type="button" onClick={locate} aria-disabled={!!working}><MenuIcon name="folder"/>Показать в папке</button>}
+   {documentButton&&<button role="menuitem" type="button" disabled={documentButton.disabled||!!documentButton.querySelector('.file-progress')}
+    onClick={action(()=>documentButton.dispatchEvent(new Event('volna-save-document')))}><MenuIcon name="export"/>Сохранить как…</button>}
+   {missing&&<div role="alert">Файл перемещён или удалён. Скачайте его снова.</div>}
    {(hasText||(!image&&message.attachment?.name))&&<button role="menuitem" type="button" aria-keyshortcuts="Control+c" onClick={copy}><MenuIcon name="copy"/>{selectedQuote?'Копировать выделенное':hasText?'Копировать':'Копировать имя файла'}<kbd aria-hidden="true">Ctrl+C</kbd></button>}
    {copyError&&<div role="alert">Нет доступа к буферу обмена</div>}
    <button role="menuitem" type="button" onClick={action(onForward)}><MenuIcon name="forward"/>Переслать</button>
-   <button role="menuitem" type="button" onClick={action(onSave)}><MenuIcon name="save"/>В избранное</button>
+   {!saved&&<button role="menuitem" type="button" onClick={action(onSave)}><MenuIcon name="save"/>В избранное</button>}
    <div role="separator"/>
-   <button role="menuitem" type="button" onClick={action(onSelect)}><MenuIcon name="select"/>Выбрать</button>
-   {canDelete&&<button role="menuitem" type="button" className="danger" aria-keyshortcuts="Delete" onClick={action(onDelete)}><MenuIcon name="delete"/>Удалить у всех<kbd aria-hidden="true">Del</kbd></button>}
+   <button role="menuitem" type="button" onClick={action(onSelect)}><MenuIcon name="select"/>{saved?'Выделить':'Выбрать'}</button>
+   {canDelete&&<button role="menuitem" type="button" className="danger" aria-keyshortcuts="Delete" onClick={action(onDelete)}><MenuIcon name="delete"/>{saved?'Удалить':'Удалить у всех'}<kbd aria-hidden="true">Del</kbd></button>}
   </div>
  </>;
 }
@@ -143,7 +160,7 @@ export function windowsMenuKeys(event){
  const reactions=[...root.querySelectorAll('.message-quick-reactions button')],items=[...root.querySelectorAll('[role=menuitem]')];
  const inBar=reactions.includes(target),list=inBar?reactions:items,index=list.indexOf(target);
  if(index<0)return;
- const shortcut=event.ctrlKey&&event.code==='KeyC'?'Control+c':!event.ctrlKey&&(/^[1-6]$/.test(key)||key==='Delete')?key:null;
+ const shortcut=event.ctrlKey&&event.code==='KeyC'?'Control+c':!event.ctrlKey&&(/^[1-8]$/.test(key)||key==='Delete')?key:null;
  if(shortcut){
   const button=root.querySelector('[aria-keyshortcuts="'+shortcut+'"]');
   if(button&&!event.repeat){handled();button.click();}

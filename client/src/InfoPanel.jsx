@@ -80,7 +80,7 @@ function ChatAttachments({chatId,token,media,type,density,onJump,desktop}){
    {rows.map((m,index)=><React.Fragment key={m.id}>
     {media&&(index===0||month.format(new Date(rows[index-1].created_at))!==month.format(new Date(m.created_at)))&&<h3 className="info-media-month">{month.format(new Date(m.created_at))}</h3>}
     <div className={'info-item info-'+type}>
-     {type==='links'?<MessageText text={m.text} entities={m.emoji_entities||[]} token={token}/>:<Attachment file={{...m.attachment,viewerHistory:true}} token={token} messageId={m.id} transcript={m.transcript||''} gallery={gallery}/>}
+     {type==='links'?<MessageText text={m.text} entities={m.emoji_entities||[]} token={token}/>:<Attachment spoiler={m.media_spoiler} file={{...m.attachment,viewerHistory:true}} token={token} messageId={m.id} transcript={m.transcript||''} gallery={gallery}/>}
      <button title={'Перейти к сообщению · '+new Date(m.created_at).toLocaleString('ru-RU')} className="info-jump" onClick={()=>onJump(m)} aria-label="Перейти к сообщению">{new Date(m.created_at).toLocaleDateString('ru-RU')} <Icon name="reply"/></button>
     </div>
    </React.Fragment>)}

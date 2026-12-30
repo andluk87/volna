@@ -4,8 +4,12 @@ import {randomBytes,createHash} from 'node:crypto';
 const fail=(status,message)=>Object.assign(new Error(message),{status});
 const hash=value=>createHash('sha256').update(value).digest('hex');
 const MAX_MEMBERS=300;
-// Only return the label needed by the chat list. No file identifier, URL or media bytes.
-function withMediaPreview({media_name:name,media_mime:mime,media_album,media_caption,...row}){
+// Message IDs let a visible row reuse already decoded history photos.
+// Never include a file identifier, URL or media bytes.
+function withMediaPreview({media_name:name,media_mime:mime,media_album,media_caption,media_spoiler,...row}){
+ if(!row.official_news)delete row.official_news;
+ if(!row.peer_emoji_status)delete row.peer_emoji_status;
+ if(!row.last_sender_name||row.last_call)delete row.last_sender_name;
  if(!mime||row.last_call)return row;
  const album=media_album&&JSON.parse(media_album);
  const kind=mime.startsWith('image/')?'photo':mime.startsWith('video/')?'video':
@@ -13,7 +17,10 @@ function withMediaPreview({media_name:name,media_mime:mime,media_album,media_cap
  const preview={kind};
  if(album?.length>1){
   preview.count=album.length;
-  if(!album.every(type=>type.split('/')[0]===mime.split('/')[0]))preview.kind='album';
+  if(!album.every(item=>item.mime.split('/')[0]===mime.split('/')[0]))preview.kind='album';
+ }
+ if(kind==='photo'&&!media_spoiler&&!album?.some(item=>item.hidden)){
+  row.last_photo_ids=album?album.filter(item=>item.mime.startsWith('image/')).slice(0,3).map(item=>item.id):[row.last_id];
  }
  if(kind==='file'||kind==='music')preview.name=name;
  if(media_caption)preview.caption=true;
@@ -70,14 +77,18 @@ export function communities({db,member,broadcast,publish,json,body,userById,onli
     CASE WHEN c.kind='direct' THEN peer.username ELSE c.kind END AS username,
     CASE WHEN c.pair='official-volna-news' THEN '/icons/icon-192.png' WHEN c.kind='direct' AND peer.avatar_hidden=0 THEN CASE WHEN peer.avatar_id IS NOT NULL THEN '/api/files/'||peer.avatar_id ELSE NULL END END AS avatar_url,
     CASE WHEN c.kind='saved' THEN 1 ELSE 0 END AS saved,
+    CASE WHEN c.pair='official-volna-news' THEN 1 ELSE 0 END AS official_news,
+    NULLIF(peer.emoji_status,'') AS peer_emoji_status,
+    CASE WHEN c.kind='group' AND recent.deleted_at IS NULL THEN (SELECT name FROM users WHERE id=recent.sender_id) END AS last_sender_name,
     EXISTS(SELECT 1 FROM bot_menus b WHERE b.user_id=peer.id AND (b.owner_id IS NULL OR b.owner_id=me.user_id)) AS is_bot,
     CASE WHEN (c.topic_closed=1 AND me.role NOT IN ('owner','admin')) OR c.admin_locked=1 OR COALESCE((SELECT admin_locked FROM chats WHERE id=c.parent_id),0)=1 THEN 0 WHEN (c.kind='channel' OR c.kind='group' AND c.posting_policy='admins') AND me.role NOT IN ('owner','admin') THEN 0 ELSE 1 END AS can_send,
     (SELECT COUNT(*) FROM members WHERE chat_id=c.id) AS member_count,
     CASE WHEN recent.deleted_at IS NOT NULL THEN 'Сообщение удалено' WHEN recent.text='' THEN 'Вложение' ELSE recent.text END AS last_text,
     recent.created_at AS last_at,recent.id AS last_id,recent.sender_id AS last_sender_id,
-    file.name AS media_name,file.mime AS media_mime,recent.text<>'' AS media_caption,
+    file.name AS media_name,file.mime AS media_mime,recent.text<>'' AS media_caption,recent.media_spoiler AS media_spoiler,
     CASE WHEN file.id IS NOT NULL AND recent.album_id IS NOT NULL THEN (
-     SELECT json_group_array(a.mime) FROM messages item JOIN attachments a ON a.id=item.attachment_id AND a.admin_blocked=0
+     SELECT json_group_array(json_object('mime',a.mime,'id',item.id,'hidden',item.media_spoiler) ORDER BY item.album_order,item.id)
+     FROM messages item JOIN attachments a ON a.id=item.attachment_id AND a.admin_blocked=0
      WHERE item.album_id=recent.album_id AND item.chat_id=c.id AND item.id>COALESCE(vis.hidden_before,0)
       AND item.deleted_at IS NULL AND item.expression_id IS NULL
     ) END AS media_album,
@@ -95,7 +106,7 @@ export function communities({db,member,broadcast,publish,json,body,userById,onli
    rows=applyCallPreviews(db,uid,rows).map(withMediaPreview);
    const topicUnread=new Map(),latestTopic=new Map();for(const row of rows)if(row.parent_id){topicUnread.set(row.parent_id,(topicUnread.get(row.parent_id)||0)+row.unread);if(row.last_at&&row.last_at>(latestTopic.get(row.parent_id)?.last_at||''))latestTopic.set(row.parent_id,row);}
    const contactIds=new Set(db.prepare("SELECT linked FROM account_contacts WHERE owner=? AND deleted=0 AND linked IS NOT NULL").all(uid).map(c=>c.linked));
-   const result=rows.map(row=>{const topic=latestTopic.get(row.id);return {...row,allowed_reactions:row.allowed_reactions===null?null:JSON.parse(row.allowed_reactions),is_contact:contactIds.has(row.peer_id),...(topic&&topic.last_at>(row.last_at||'')?{last_at:topic.last_at,last_id:topic.last_id,last_sender_id:topic.last_sender_id,last_text:topic.topic_name+': '+(topic.last_text||'Вложение'),last_media:topic.last_media&&{...topic.last_media,topic:topic.topic_name},peer_read:topic.peer_read,peer_delivered:topic.peer_delivered}:{}),unread:row.unread+(topicUnread.get(row.id)||0),peer_online:row.kind==='direct'&&online(row.peer_id),peer_last_seen:row.kind==='direct'?userById(row.peer_id)?.last_seen??null:null};});
+   const result=rows.map(row=>{const topic=latestTopic.get(row.id);return {...row,allowed_reactions:row.allowed_reactions===null?null:JSON.parse(row.allowed_reactions),is_contact:contactIds.has(row.peer_id),...(topic&&topic.last_at>(row.last_at||'')?{last_at:topic.last_at,last_id:topic.last_id,last_sender_id:topic.last_sender_id,last_sender_name:topic.last_sender_name,last_text:topic.topic_name+': '+(topic.last_text||'Вложение'),last_photo_ids:topic.last_photo_ids,last_media:topic.last_media&&{...topic.last_media,topic:topic.topic_name},peer_read:topic.peer_read,peer_delivered:topic.peer_delivered}:{}),unread:row.unread+(topicUnread.get(row.id)||0),peer_online:row.kind==='direct'&&online(row.peer_id),peer_last_seen:row.kind==='direct'?userById(row.peer_id)?.last_seen??null:null};});
    result.sort((a,b)=>b.saved-a.saved||b.pinned-a.pinned||(b.last_at||'').localeCompare(a.last_at||'')||b.id-a.id);json(res,200,result);return true;
   }
   const historyMatch=path.match(/^\/api\/chats\/(\d+)\/(clear-history|delete-chat)$/);

@@ -15,6 +15,7 @@ import './style.css';
 import './web-layout.css';
 import './web-k.css';
 import './windows-workspace.css';
+import WindowsVoiceBar from './WindowsVoiceBar';
 import AudioPlayer from './AudioPlayer';
 
 document.documentElement.dataset.desktop='true';
@@ -44,6 +45,7 @@ function Row({id,autoPlay=false}){
 function App(){
  const [loaded,setLoaded]=useState(false),[shown,setShown]=useState(true);
  return <section style={{width:'100%',maxWidth:500}}>
+  <WindowsVoiceBar messages={[{id:1,sender_name:'Первый автор'},{id:2,sender_name:'Второй автор'}]}/>
   {shown&&<div className="messages" style={{padding:8}}>
    <Row id={1}/><Row id={2}/>
   </div>}
@@ -130,10 +132,31 @@ try{
  assert.equal(await player(0).locator('audio').evaluate(a=>a.playbackRate),1.5);
  await speed.click();assert.equal(await player(0).locator('audio').evaluate(a=>a.playbackRate),2);
  await speed.click();assert.equal(await player(0).locator('audio').evaluate(a=>a.playbackRate),1);
+ await play(0);
+ const bar=page.getByRole('region',{name:'Плеер голосовых сообщений'});
+ await bar.getByText('Первый автор').waitFor();
+ await bar.getByLabel('Громкость голосовых').click();
+ await bar.getByLabel('Уровень громкости').fill('0.4');
+ await bar.getByLabel('Уровень громкости').press('Escape');
+ await bar.getByLabel('Скорость голосовых').click();
+ await page.waitForFunction(()=>document.querySelector('audio').playbackRate===1.5);
+ await bar.getByLabel('Следующее голосовое').click();
+ await bar.getByText('Второй автор').waitFor();
+ await bar.getByLabel('Предыдущее голосовое').click();
+ await bar.getByText('Первый автор').waitFor();
+ await bar.getByLabel('Пауза',{exact:true}).click();
+ await bar.getByLabel('Перемотка голосового').fill('4');
+ assert.ok(Math.abs((await position())-4)<.25);
+ await bar.getByLabel('Продолжить воспроизведение').click();
+ await bar.getByLabel('Закрыть плеер').click();
+ assert.ok(await paused(0));assert.equal(await position(),0);
  await play(0);await play(1);
+ await bar.getByText('Второй автор').waitFor();
+ assert.equal(await player(1).locator('audio').evaluate(a=>a.volume),.4);
  await page.waitForFunction(()=>document.querySelector('audio').paused);
  await page.evaluate(()=>window.dispatchEvent(new CustomEvent('volna-call-state',{detail:{accountId:1,active:true}})));
  assert.ok(await paused(1));
+ await bar.waitFor({state:'hidden'});
  await page.evaluate(()=>window.dispatchEvent(new CustomEvent('volna-call-state',{detail:{accountId:1,active:false}})));
  await player(0).locator('audio').evaluate(a=>{a.currentTime=11.7;});
  await play(0);

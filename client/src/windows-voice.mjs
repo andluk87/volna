@@ -1,4 +1,8 @@
 export const rates=[1,1.5,2];
+export function readVolume(){
+ try{const volume=Number(localStorage.getItem('volna.voiceVolume')??1);if(volume>=0&&volume<=1)return volume;}catch{}
+ return 1;
+}
 export function savedVoiceRate(){
  try{
   const rate=Number(localStorage.getItem('volna.voiceSpeed'));

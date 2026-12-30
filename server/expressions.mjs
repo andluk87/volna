@@ -83,7 +83,7 @@ export function expressions({db,uploads,body,json,member,publish}) {
   let path=url.pathname;const method=req.method;
   if(await engine.handle(req,res,url,uid))return true;
   const canonicalCreate=path==='/api/v1/emoji/packs'&&method==='POST';
-  if(canonicalCreate){const d=await body(req);if(d.kind&&d.kind!=='emoji'||!Array.isArray(d.items)||d.items.length>engine.maximum)throw fail(400,'Некорректный набор эмодзи');for(const item of d.items){const f=db.prepare('SELECT * FROM attachments WHERE id=? AND owner_id=?').get(item?.attachment_id||'',uid);if(!f||f.mime!=='image/png')throw fail(400,'Нужен PNG 100×100');inspectEmojiPng(readFileSync(join(uploads,f.id)),{exact:true});}if(d.description!==undefined&&(typeof d.description!=='string'||d.description.length>500))throw fail(400,'Описание до 500 символов');req.volnaParsedBody={...d,kind:'emoji',public:d.visibility?d.visibility==='public':d.public===true};path='/api/expressions/packs';}
+  if(canonicalCreate){const d=await body(req);if(d.kind&&d.kind!=='emoji'||!Array.isArray(d.items)||d.items.length>engine.maximum)throw fail(400,'Некорректный набор эмодзи');for(const item of d.items){const f=db.prepare('SELECT * FROM attachments WHERE id=? AND owner_id=? AND NOT EXISTS (SELECT 1 FROM story_files WHERE file=attachments.id)').get(item?.attachment_id||'',uid);if(!f||f.mime!=='image/png')throw fail(400,'Нужен PNG 100×100');inspectEmojiPng(readFileSync(join(uploads,f.id)),{exact:true});}if(d.description!==undefined&&(typeof d.description!=='string'||d.description.length>500))throw fail(400,'Описание до 500 символов');req.volnaParsedBody={...d,kind:'emoji',public:d.visibility?d.visibility==='public':d.public===true};path='/api/expressions/packs';}
   if(path.startsWith('/api/expressions'))seed(uid);
   if(path==='/api/expressions/packs'&&method==='GET') {
    const q=(url.searchParams.get('q')||'').trim().slice(0,100).toLocaleLowerCase('ru');
@@ -109,7 +109,7 @@ export function expressions({db,uploads,body,json,member,publish}) {
    const ids=new Set();
    const items=data.items.map((item,index)=>{
     if(!item||typeof item.attachment_id!=='string'||ids.has(item.attachment_id))throw fail(400,'Файлы набора должны быть разными');ids.add(item.attachment_id);
-    const file=db.prepare('SELECT * FROM attachments WHERE id=? AND owner_id=?').get(item.attachment_id,uid);
+    const file=db.prepare('SELECT * FROM attachments WHERE id=? AND owner_id=? AND NOT EXISTS (SELECT 1 FROM story_files WHERE file=attachments.id)').get(item.attachment_id,uid);
     if(!file||file.size<=0||file.size>10*1024*1024||!['image/png','image/jpeg','image/webp','image/gif','video/mp4','video/webm'].includes(file.mime))throw fail(400,'Элемент: изображение или видео до 10 МБ');
     if(data.kind==='gif'&&!['image/gif','image/webp','video/mp4','video/webm'].includes(file.mime))throw fail(400,'GIF-набор: GIF, анимированный WebP, MP4 или WebM');
     const bytes=readFileSync(join(uploads,file.id)),valid=file.mime==='image/png'?bytes.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex')):file.mime==='image/jpeg'?bytes[0]===255&&bytes[1]===216&&bytes[2]===255:file.mime==='image/webp'?bytes.toString('ascii',0,4)==='RIFF'&&bytes.toString('ascii',8,12)==='WEBP':file.mime==='image/gif'?['GIF87a','GIF89a'].includes(bytes.toString('ascii',0,6)):file.mime==='video/webm'?bytes.subarray(0,4).equals(Buffer.from('1a45dfa3','hex')):bytes.toString('ascii',4,8)==='ftyp';

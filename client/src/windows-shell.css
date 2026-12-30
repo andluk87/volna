@@ -115,3 +115,18 @@
 .windows-chat-dialog .windows-draft-row:hover{background:var(--hover)}
 .windows-chat-dialog .windows-draft-row span{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .windows-chat-dialog footer button{font-weight:600;color:var(--desktop-blue);padding:8px}
+.windows-send-item[draggable=true]{cursor:grab}
+.windows-send-item[draggable=true]:active{cursor:grabbing}
+.windows-send-item[data-target]{outline:2px solid var(--desktop-blue);outline-offset:-2px;border-radius:4px}
+.windows-send-body .windows-popup{max-width:calc(100% - 24px);max-height:calc(100% - 46px);overflow:auto;scrollbar-width:thin}
+.windows-send-body:has(.send-effects){padding-bottom:0}
+.windows-send-body .windows-popup:has(.send-effects){top:5px;max-height:calc(100% - 10px)}
+.windows-send-body .send-effects{padding:5px 9px 3px;border-bottom:1px solid var(--border);text-align:center}
+.windows-send-body .send-effects small,.windows-send-body>small{display:block;color:var(--muted);font-size:12px;line-height:16px}
+.windows-send-body .send-effects button{display:inline-grid;width:38px;height:36px;font-size:21px;padding:0;gap:0;place-items:center}
+.windows-send-body .send-effects button[aria-pressed=true]{background:var(--hover);outline:1px solid var(--desktop-blue)}
+.windows-send-body button.send-mode{height:28px;display:block;text-align:left;color:var(--desktop-blue);font-size:13px}
+.windows-send-body .file-choice strong{display:block;max-width:210px;padding:6px 16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px}
+.modal.rename-attachment{width:min(360px,100%);padding:20px}
+.modal.rename-attachment input{width:100%;margin-block:12px}
+.modal.rename-attachment .windows-send-footer{display:flex;justify-content:flex-end;gap:10px}

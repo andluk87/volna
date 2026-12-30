@@ -1,0 +1,20 @@
+.attachment.concealed-media{overflow:hidden;border-radius:inherit;isolation:isolate}
+.attachment.concealed-media .spoiler-cover{
+ display:grid;place-items:center;overflow:hidden;position:relative;
+ width:340px;max-width:100%;height:auto;aspect-ratio:1.55;border-radius:inherit;
+ background:radial-gradient(ellipse at 30% 50%,#55768b,transparent 70%),linear-gradient(124deg,#1c344b,#335b80 50%,#574757);
+ color:white;padding:0;border:none;cursor:pointer
+}
+:is(.media-album,.info-media-grid) .attachment.concealed-media .spoiler-cover{width:100%;height:100%;aspect-ratio:auto}
+.spoiler-cover::before,.spoiler-cover::after{
+ content:"";position:absolute;inset:-40px;pointer-events:none;
+ background-image:url('./spoiler-dots.svg');background-size:180px 180px
+}
+.spoiler-cover::after{transform:rotate(12deg) scale(1.05);opacity:.5}
+.spoiler-cover span{z-index:1;display:flex;align-items:center;gap:6px;border-radius:18px;padding:6px 11px;background:#0d19287d;font-size:12px}
+.spoiler-cover span svg{width:18px;height:18px}
+.spoiler-cover:hover span{background:#0d1928b2}
+@media(prefers-reduced-motion:no-preference){
+ [data-animations=true] .spoiler-cover:is(:hover,:focus-visible)::before{animation:spoiler-wind 5s linear infinite alternate}
+ @keyframes spoiler-wind{to{transform:translate(24px,15px)}}
+}

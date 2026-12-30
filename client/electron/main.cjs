@@ -1,7 +1,8 @@
-const {desktopPreferences}=require('./desktop-preferences.cjs');
+const {desktopPreferences,startupItem,launchInTray}=require('./desktop-preferences.cjs');
 const {monochromeTray}=require('./monochrome-tray.cjs');
 const {createSessionLog}=require('./session-log.cjs');
 const {photoPayload}=require('./photo-files.cjs');
+const {downloadHistory}=require('./download-history.cjs');
 const {mediaFullscreen}=require('./media-fullscreen.cjs');
 const {windowChromeOptions,applyWindowChrome,applyWindowZoom}=require('./window-chrome.cjs');
 const {mediaPermissions}=require('./media-permissions.cjs');
@@ -21,6 +22,8 @@ app.setName('VLN');
 protocol.registerSchemesAsPrivileged([{scheme:'app',privileges:{standard:true,secure:true,supportFetchAPI:true,stream:true}}]);
 app.commandLine.appendSwitch('autoplay-policy','no-user-gesture-required');
 const overlayWindows=new WeakSet();let preferenceStore,desktopSettings;
+let publishPreferences=()=>{};
+const documents=downloadHistory({showItemInFolder:file=>shell.showItemInFolder(file)});
 const appWindows=new Set(),editorFocus=new WeakMap(),transfers=new Set();
 let messageToasts,pendingInvite=null,desktopReady=false;
 function openInvitation(url){const code=invitationCode(url,config?.apiBase);if(!code)return false;pendingInvite=code;if(desktopReady){show();if(!win.webContents.isLoading())win.webContents.send('desktop:invite',code);}return true;}
@@ -28,7 +31,7 @@ function openInvitation(url){const code=invitationCode(url,config?.apiBase);if(!
 let win,tray,quitting=false,config,updates,sessionRefresh,activeCall=false,lastIncoming='',callNotification,spellingDictionary,selectedAccountId=null;
 const show=()=>{if(!win||win.isDestroyed())createWindow();if(win.isMinimized())win.restore();win.show();win.focus();win.flashFrame(false);};
 const desktopZoom=()=>desktopSettings?.systemScale===false?desktopSettings.scale:1;
-function createWindow(chatId=null,accountId=null){
+function createWindow(chatId=null,accountId=null,startInTray=false){
  const secondary=chatId!==null;
  const stateFile=path.join(app.getPath('userData'),'window-state.json'),saved=readWindowState(stateFile);
  const window=new BrowserWindow({...windowGeometry(saved,screen),...(desktopSettings?.systemFrame?{}:windowChromeOptions(process.platform,desktopZoom())),title:'VLN',backgroundColor:'#17212b',autoHideMenuBar:true,show:false,icon:path.join(app.getAppPath(),'dist/icons/icon-192.png'),webPreferences:{preload:path.join(__dirname,'preload.cjs'),nodeIntegration:false,contextIsolation:true,sandbox:true,backgroundThrottling:false,spellcheck:true,additionalArguments:[...(secondary?['--volna-chat-window']:[]),...(desktopSettings?.systemFrame?['--volna-system-frame']:[])]}});
@@ -39,17 +42,20 @@ function createWindow(chatId=null,accountId=null){
  contents.on('did-finish-load',()=>contents.setZoomFactor(desktopZoom()));
  if(!secondary){win=window;trackWindowState(window,stateFile);}
  trackWindowLifetime(window,{main:win,windows:appWindows,hasTray:()=>!!tray,isQuitting:()=>quitting,quit:()=>app.quit()});
- window.on('closed',()=>transfers.delete(contents));
+ window.on('closed',()=>{transfers.delete(contents);documents.forget(contents);});
+ contents.on('did-navigate',()=>documents.forget(contents));
+ contents.on('render-process-gone',()=>documents.forget(contents));
  for(const event of ['restore','unmaximize','leave-full-screen'])window.on(event,()=>fitWindow(window,screen));
  window.on('focus',()=>window.flashFrame(false));
- showWindowWhenReady(window,!secondary&&saved.maximized===true);
+ if(!startInTray)showWindowWhenReady(window,!secondary&&saved.maximized===true);
+ else if(saved.maximized)window.once('show',()=>window.maximize());
  window.webContents.on('before-input-event',(event,input)=>{const shortcut=desktopShortcut(input);if(!shortcut||editorFocus.get(window.webContents)&&shortcut==='search')return;event.preventDefault();if(shortcut==='close')window.close();else window.webContents.send('desktop:shortcut',shortcut);});const external=url=>{if(openInvitation(url))return;const target=externalURL(url);if(target)shell.openExternal(target).catch(()=>{});};
  window.webContents.on('context-menu',(_event,params)=>{
   if(!params.isEditable||!trustedRenderer(window.webContents.getURL()))return;
   const editingComposer=editorFocus.get(window.webContents),flags=params.editFlags||{},formatting=[['bold','Жирный','CmdOrCtrl+B'],['italic','Курсив','CmdOrCtrl+I'],['underline','Подчёркнутый','CmdOrCtrl+U'],['strike','Зачёркнутый'],['inline','Моноширинный'],['code','Блок кода'],['spoiler','Спойлер'],['quote','Цитата'],['link','Гиперссылка','CmdOrCtrl+K']].map(([kind,label,accelerator])=>({label,accelerator,registerAccelerator:false,click:()=>window.webContents.send('desktop:format',kind)}));
   const spelling=(params.dictionarySuggestions||[]).slice(0,8).map(word=>({label:word,click:()=>window.webContents.replaceMisspelling(word)}));
   if(params.misspelledWord)spelling.unshift({label:'Добавить в словарь',click:()=>spellingDictionary.add(params.misspelledWord)},{label:'Игнорировать слово',click:()=>{if(!spellingDictionary.ignore(params.misspelledWord))dialog.showMessageBox(window,{type:'info',message:'Системный словарь не поддерживает временное исключение этого слова.'});}},{type:'separator'});
-  spelling.push({label:'Проверять орфографию',type:'checkbox',checked:window.webContents.session.isSpellCheckerEnabled(),click:item=>window.webContents.session.setSpellCheckerEnabled(item.checked)});
+  spelling.push({label:'Проверять орфографию',type:'checkbox',checked:window.webContents.session.isSpellCheckerEnabled(),click:item=>{window.webContents.session.setSpellCheckerEnabled(item.checked);publishPreferences();}});
   const menu=Menu.buildFromTemplate([(editingComposer?{label:'Отменить',accelerator:'CmdOrCtrl+Z',registerAccelerator:false,click:()=>window.webContents.send('desktop:editor-command','undo')}:{label:'Отменить',role:'undo',enabled:flags.canUndo}),(editingComposer?{label:'Повторить',accelerator:'CmdOrCtrl+Y',registerAccelerator:false,click:()=>window.webContents.send('desktop:editor-command','redo')}:{label:'Повторить',role:'redo',enabled:flags.canRedo}),{type:'separator'},{label:'Вырезать',role:'cut',enabled:flags.canCut},{label:'Копировать',role:'copy',enabled:flags.canCopy},{label:'Вставить',role:'paste',enabled:flags.canPaste},{label:'Удалить',role:'delete',enabled:flags.canDelete},{type:'separator'},{label:'Форматирование',enabled:editingComposer,submenu:formatting},{type:'separator'},{label:'Выбрать всё',role:'selectAll',enabled:flags.canSelectAll},{label:'Проверка орфографии',submenu:spelling}]);menu.popup({window:window});
  });
  window.webContents.setWindowOpenHandler(({url})=>{external(url);return {action:'deny'};});window.webContents.on('will-navigate',(event,url)=>{event.preventDefault();external(url);});
@@ -84,7 +90,9 @@ if(!app.requestSingleInstanceLock())app.quit();else{
    try{const sources=await desktopCapturer.getSources({types:['screen','window'],thumbnailSize:{width:320,height:180},fetchWindowIcons:true}),selected=await pickScreen(win,sources);if(!request.frame.isDestroyed()&&selected)callback({video:selected});else callback({});}catch{callback({});}
   });
   spellingDictionary=ignoredSpelling(session.defaultSession,path.join(app.getPath('userData'),'ignored-spelling.json'));
-  Menu.setApplicationMenu(null);watchDisplays(screen,appWindows);createWindow();desktopReady=true;
+  Menu.setApplicationMenu(null);watchDisplays(screen,appWindows);
+  createWindow(null,null,launchInTray(desktopSettings,process.argv,pendingInvite));
+  desktopReady=true;
   const syncTray=()=>{if(!desktopSettings.tray){tray?.destroy();tray=undefined;return;}const icon=desktopSettings.monochrome?nativeImage.createFromBuffer(monochromeTray(nativeTheme.shouldUseDarkColorsForSystemIntegratedUI??nativeTheme.shouldUseDarkColors)):path.join(root,'icons/icon-192.png');if(tray){tray.setImage(icon);return;}tray=new Tray(icon);tray.setToolTip('VLN');tray.setContextMenu(Menu.buildFromTemplate([{label:'Открыть VLN',click:show},{label:'Проверить обновления',click:()=>{show();updates.check(true);}},{label:'Журнал авторизации',click:()=>{sessionLog.write('log-open');shell.showItemInFolder(sessionLog.file);}},{type:'separator'},{label:'Выйти',click:()=>app.quit()}]));tray.on('double-click',show);};syncTray();nativeTheme.on('updated',syncTray);
   const idleFile=path.join(app.getPath('userData'),'update-settings.json');let idleInstall=false;try{idleInstall=JSON.parse(fs.readFileSync(idleFile,'utf8')).idleInstall===true;}catch{}
   const {autoUpdater}=require('electron-updater');updates=createUpdates({autoUpdate:desktopSettings.autoUpdate,idleInstall,idleSeconds:()=>powerMonitor.getSystemIdleTime(),saveIdleInstall:value=>{const temp=idleFile+'.tmp';fs.writeFileSync(temp,JSON.stringify({idleInstall:value}),{mode:0o600});fs.renameSync(temp,idleFile);},updater:autoUpdater,version:app.getVersion(),supported:app.isPackaged&&process.platform==='win32',publish:state=>{if(!win.isDestroyed())win.webContents.send('desktop:update-state',state);},inCall:()=>activeCall||transfers.size>0,isSessionBusy:()=>sessionRefresh?.pending()===true,install:()=>autoUpdater.quitAndInstall(true,true)});
@@ -93,10 +101,49 @@ if(!app.requestSingleInstanceLock())app.quit();else{
   const publishAccent=()=>{if(!desktopSettings.systemAccent)return;try{const color=systemAccent();for(const window of appWindows)window.webContents.send('desktop:accent',color);}catch{}};
   systemPreferences.on('accent-color-changed',publishAccent);
   ipc('desktop:system-accent',systemAccent);
-  ipc('desktop:preferences',()=>({...desktopSettings,version:app.getVersion()}));
-  ipc('desktop:set-preferences',(patch,event)=>{if(!patch||typeof patch!=='object'||Array.isArray(patch))throw Error('Invalid preferences');if(patch.systemAccent===true)systemAccent();desktopSettings=preferenceStore.set(patch);updates.setAutoUpdate(desktopSettings.autoUpdate);autoUpdater.allowPrerelease=desktopSettings.beta;syncTray();publishAccent();for(const window of appWindows){window.setSkipTaskbar(!desktopSettings.taskbar);applyWindowZoom(window,desktopZoom(),overlayWindows.has(window));}return {...desktopSettings,version:app.getVersion()};});
+  const startup=startupItem(app,process.platform,process.execPath);
+  const readPreferences=()=>{
+   let item;
+   try{item=startup.read();}catch{item={startupAvailable:false,autoStart:false};}
+   return {...desktopSettings,...item,spellcheck:session.defaultSession.isSpellCheckerEnabled(),version:app.getVersion()};
+  };
+  publishPreferences=()=>{
+   const value=readPreferences();
+   for(const window of appWindows)if(!window.isDestroyed())window.webContents.send('desktop:preferences-changed',value);
+   return value;
+  };
+  ipc('desktop:preferences',readPreferences);
+  ipc('desktop:set-preferences',(patch,event)=>{
+   if(!patch||typeof patch!=='object'||Array.isArray(patch))throw Error('Invalid preferences');
+   if(patch.systemAccent===true)systemAccent();
+   if('autoStart' in patch){
+    startup.set(patch.autoStart);
+   }else if('spellcheck' in patch){
+    if(typeof patch.spellcheck!=='boolean')throw Error('Invalid spellcheck preference');
+    session.defaultSession.setSpellCheckerEnabled(patch.spellcheck);
+   }else{
+    desktopSettings=preferenceStore.set(patch);
+    updates.setAutoUpdate(desktopSettings.autoUpdate);
+    autoUpdater.allowPrerelease=desktopSettings.beta;
+    syncTray();
+    publishAccent();
+    for(const window of appWindows){
+     window.setSkipTaskbar(!desktopSettings.taskbar);
+     applyWindowZoom(window,desktopZoom(),overlayWindows.has(window));
+    }
+    if(!tray&&!win.isVisible()&&!win.isMinimized())show();
+   }
+   return publishPreferences();
+  });
+  session.defaultSession.on('will-download',(_event,item,contents)=>documents.attach(contents,item));
+  ipc('desktop:watch-download',(url,event)=>documents.watch(event.sender,url));
+  ipc('desktop:reveal-download',(handle,event)=>documents.reveal(event.sender,handle));
+  ipc('desktop:open-downloads',async()=>{
+   const failure=await shell.openPath(app.getPath('downloads'));
+   if(failure)throw Error('Не удалось открыть папку загрузок');
+  });
   ipc('desktop:connection-settings',()=>shell.openExternal('ms-settings:network-proxy'));
-  ipc('desktop:restart',()=>{if(activeCall||transfers.size||sessionRefresh?.pending())throw Error('Завершите звонок и дождитесь сохранения сеанса');if(updates.snapshot().status==='ready'&&updates.snapshot().deferred)return updates.install();quitting=true;app.relaunch();app.quit();return true;});
+  ipc('desktop:restart',()=>{if(activeCall||transfers.size||sessionRefresh?.pending())throw Error('Завершите звонок и дождитесь сохранения сеанса');if(updates.snapshot().status==='ready'&&updates.snapshot().deferred)return updates.install();quitting=true;app.relaunch({args:process.argv.slice(1).filter(arg=>arg!=='--volna-autostart')});app.quit();return true;});
   ipc('desktop:media-fullscreen',(value,event)=>mediaFullscreen(BrowserWindow.fromWebContents(event.sender),value));
   ipc('desktop:save-photo',async(value,event)=>{const photo=photoPayload(value);const result=await dialog.showSaveDialog(BrowserWindow.fromWebContents(event.sender),{title:'Сохранить фото',defaultPath:path.join(app.getPath('pictures'),photo.name)});if(result.canceled||!result.filePath)return {saved:false};await fs.promises.writeFile(result.filePath,photo.bytes);if(photo.reveal)shell.showItemInFolder(result.filePath);return {saved:true};});
   ipc('desktop:window-theme',(theme,event)=>{const window=BrowserWindow.fromWebContents(event.sender);if(!overlayWindows.has(window))return false;return applyWindowChrome(window,theme,process.platform,desktopZoom());});

@@ -1,6 +1,8 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {Avatar,Icon} from './ui';
 import {dateLabel} from './chat-layout.mjs';
+import {request} from './api';
+import {savedQuery} from './useMessageSearch';
 import {formatTime} from './appearance.mjs';
 
 function Excerpt({message,query}){
@@ -15,6 +17,15 @@ function Excerpt({message,query}){
 
 export default function DesktopChatSearch({chat,token,query,onQuery,results,more,onMore,busy,error,onJump,onClose,onCalendar,timeFormat,me}){
  const input=useRef(null),list=useRef(null),[cursor,setCursor]=useState(0),[chosen,setChosen]=useState(null);
+ const [tags,setTags]=useState([]),filter=savedQuery(query,chat.saved);
+ useEffect(()=>{
+  if(!chat.saved)return;
+  const c=new AbortController();
+  request('/chats/'+chat.id+'/search?tags=1',token,undefined,c.signal)
+   .then(data=>{if(!c.signal.aborted&&Array.isArray(data.tags))setTags(data.tags);})
+   .catch(()=>{}); // Older servers only support text search.
+  return()=>c.abort();
+ },[chat.id,chat.saved,token]);
  const index=Math.max(0,Math.min(cursor,results.length-1));
  useEffect(()=>{list.current?.children[index]?.scrollIntoView({block:'nearest'});},[index,results]);
  function change(text){
@@ -51,6 +62,10 @@ export default function DesktopChatSearch({chat,token,query,onQuery,results,more
    <Avatar name={chat.saved?'☆':chat.name} id={chat.peer_id||chat.id} src={chat.avatar_url} token={token}/>
    <div><small>Поиск в чате</small><strong>{chat.name}</strong></div>
   </div>
+  {chat.saved&&tags.length>0&&<div className="win-saved-tags" role="group" aria-label="Теги в избранном" onWheel={e=>{if(!e.ctrlKey)e.currentTarget.scrollLeft+=e.deltaY;}}>
+   {tags.map(({emoji,total})=><button type="button" key={emoji} aria-label={'Тег '+emoji} title={'Тег '+emoji} aria-pressed={filter.tag===emoji}
+    onClick={()=>{change((filter.tag===emoji?'':'тег:'+emoji+' ')+filter.query);input.current.focus();}}>{emoji} <span>{total}</span></button>)}
+  </div>}
   <div className="desktop-search-summary">
    <span role="status">{busy&&!results.length?'Поиск…':results.length?(index+1)+' из '+results.length+(more?'+':''):query.trim()?'Нет результатов':'Сообщения'}</span>
    {results.length>0&&<>
@@ -64,7 +79,7 @@ export default function DesktopChatSearch({chat,token,query,onQuery,results,more
     return <button key={m.id} type="button" className="desktop-search-hit" aria-current={index===i?'true':undefined} onClick={()=>choose(i)}>
      <Avatar id={m.sender_id} name={mine?me.name:name}/>
      <span><strong>{name}</strong><time>{dateLabel(m.created_at)} · {formatTime(m.created_at,timeFormat)}</time>
-     <span className="desktop-search-snippet"><Excerpt message={m} query={query}/></span></span>
+     <span className="desktop-search-snippet"><Excerpt message={m} query={filter.query}/></span></span>
     </button>;
    })}
    {!!error&&<p role="alert">{error}</p>}

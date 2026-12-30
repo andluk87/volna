@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {Icon} from './ui';
+import {paintMiniature} from './inbox-miniatures';
 import {rememberPreview} from './windows-photo-preview';
 import {mediaCache,mediaPreviews} from './media-repository.mjs';
 import {loadWindowsHistory} from './windows-media-loader';
@@ -114,6 +115,7 @@ export default function WindowsHistoryPhoto({file,messageId,token,open}){
   sizes.set(mounted.current.blob,size);applySize(ref.current,...size);
   img.classList.add('ready');
   const {blob,context,signal}=mounted.current;
+  paintMiniature(token,messageId,img,signal);
   rememberPreview(context,token,blob,img,signal);
  }
  function retry(){

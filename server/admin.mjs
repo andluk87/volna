@@ -180,10 +180,24 @@ export function createAdminServer({db,uploads,json,body,publish,broadcast,hydrat
    match=path.match(/^\/admin\/api\/messages\/(\d+)\/(delete|pin)$/);
    if(match&&method==='POST'){const id=numeric(match[1]),d=await body(req),reason=text(d.reason);if(match[2]==='delete'){requireConfirm(d,id);removeMessage(id,reason);}else{const row=db.prepare('SELECT * FROM messages WHERE id=? AND deleted_at IS NULL').get(id);if(!row)throw fail(404,'Сообщение не найдено');if(boolean(d.pinned))db.prepare('INSERT OR IGNORE INTO pins VALUES(?,?)').run(row.chat_id,id);else db.prepare('DELETE FROM pins WHERE message_id=?').run(id);audit(d.pinned?'message.pin':'message.unpin',id,reason);broadcast(row.chat_id,{type:'message-update',message:hydrate(row)});}return json(res,200,{ok:true});}
    if(path==='/admin/api/files'&&method==='GET'){
-    const where=" WHERE (?='' OR instr(casefold(a.name),?)>0 OR a.id=?)",args=[p.q,p.q,p.q];return json(res,200,list('SELECT a.*,(SELECT COUNT(*) FROM messages WHERE attachment_id=a.id AND deleted_at IS NULL) AS references_count FROM attachments a'+where+' ORDER BY a.created_at DESC','SELECT COUNT(*) n FROM attachments a'+where,args,p));
+    const where=" WHERE (?='' OR (sf.file IS NULL AND instr(casefold(a.name),?)>0) OR a.id=?)",args=[p.q,p.q,p.q];
+    const files=' FROM attachments a LEFT JOIN story_files sf ON sf.file=a.id';
+    const fields=`a.id,a.owner_id,a.mime,a.size,a.created_at,a.admin_blocked,
+     CASE WHEN sf.file IS NULL THEN a.name ELSE 'История' END AS name,
+     (SELECT COUNT(*) FROM messages WHERE attachment_id=a.id AND deleted_at IS NULL) AS references_count`;
+    return json(res,200,list('SELECT '+fields+files+where+' ORDER BY a.created_at DESC','SELECT COUNT(*) n'+files+where,args,p));
    }
    match=path.match(/^\/admin\/api\/files\/([a-f0-9]{48})\/(download|block)$/);
-   if(match){const id=opaque(match[1],48),file=db.prepare('SELECT * FROM attachments WHERE id=?').get(id);if(!file)throw fail(404,'Файл не найден');if(match[2]==='download'&&method==='GET'){audit('file.download',id);return fileResponse(res,join(uploads,id),file.name);}if(match[2]==='block'&&method==='POST'){const d=await body(req),blocked=boolean(d.blocked),reason=text(d.reason);db.prepare('UPDATE attachments SET admin_blocked=? WHERE id=?').run(+blocked,id);if(blocked)db.prepare('UPDATE users SET avatar_hidden=1 WHERE avatar_id=?').run(id);audit(blocked?'file.block':'file.unblock',id,reason);const users=db.prepare('SELECT DISTINCT user_id FROM members').all().map(x=>x.user_id);publish(users,{type:'emoji_asset.unavailable',attachment_id:id});return json(res,200,{ok:true});}}
+   if(match){const id=opaque(match[1],48),file=db.prepare('SELECT * FROM attachments WHERE id=?').get(id);if(!file)throw fail(404,'Файл не найден');if(match[2]==='download'&&method==='GET'){if(db.prepare('SELECT 1 FROM story_files WHERE file=?').get(id))throw fail(404,'Файл недоступен');audit('file.download',id);return fileResponse(res,join(uploads,id),file.name);}if(match[2]==='block'&&method==='POST'){const d=await body(req),blocked=boolean(d.blocked),reason=text(d.reason);db.prepare('UPDATE attachments SET admin_blocked=? WHERE id=?').run(+blocked,id);if(blocked)db.prepare('UPDATE users SET avatar_hidden=1 WHERE avatar_id=?').run(id);audit(blocked?'file.block':'file.unblock',id,reason);
+    const story=db.prepare('SELECT story_id FROM story_files WHERE file=?').get(id);
+    if(story){
+     const viewers=db.prepare('SELECT user_id FROM story_recipients WHERE story_id=?').all(story.story_id).map(r=>r.user_id);
+     publish([file.owner_id,...viewers],{type:'stories',user_id:file.owner_id});
+    }else{
+     const users=db.prepare('SELECT DISTINCT user_id FROM members').all().map(x=>x.user_id);
+     publish(users,{type:'emoji_asset.unavailable',attachment_id:id});
+    }
+    return json(res,200,{ok:true});}}
    if(path==='/admin/api/packs'&&method==='GET'){const where=" WHERE (?='' OR instr(casefold(p.title),?)>0 OR p.id=?)",args=[p.q,p.q,p.q];return json(res,200,list('SELECT p.id,p.title,p.kind,p.owner_id,p.public,p.status,p.created,(SELECT COUNT(*) FROM expression_items WHERE pack_id=p.id) AS items FROM expression_packs p'+where+' ORDER BY p.created DESC','SELECT COUNT(*) n FROM expression_packs p'+where,args,p));}
    match=path.match(/^\/admin\/api\/packs\/([a-f0-9]{32})$/);
    if(match&&method==='POST'){const id=opaque(match[1]),d=await body(req),reason=text(d.reason);if(!['published','blocked'].includes(d.status))throw fail(400,'Некорректный статус набора');if(!db.prepare('SELECT 1 FROM expression_packs WHERE id=?').get(id))throw fail(404,'Набор не найден');db.prepare('UPDATE expression_packs SET status=?,updated=? WHERE id=?').run(d.status,clock(),id);audit('pack.'+d.status,id,reason);publish(db.prepare('SELECT id FROM users').all().map(x=>x.id),{type:'emoji_pack.updated',pack_id:id});return json(res,200,{ok:true});}

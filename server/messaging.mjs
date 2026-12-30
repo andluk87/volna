@@ -1,3 +1,4 @@
+import {canReadStoryFile,expireStories} from './profile-posts.mjs';
 import {scheduledMessages} from './scheduled-messages.mjs';
 import {chatCalendar} from './chat-calendar.mjs';
 import {replyQuote,validQuote} from '../shared/reply-quote.mjs';
@@ -40,7 +41,7 @@ export function messaging({db,uploads,auth,member,broadcast,userById,json,body,t
   db.exec('BEGIN IMMEDIATE');
   try {
     const columns=new Set(db.prepare('PRAGMA table_info(messages)').all().map(x=>x.name));
-    for(const [name,type] of Object.entries({interactive:'TEXT',expression_id:'TEXT',album_id:'TEXT',album_order:'INTEGER',attachment_id:'TEXT',reply_to:'INTEGER',reply_quote:'TEXT',edited_at:'TEXT',deleted_at:'TEXT',forwarded_name:'TEXT',forward_source:'INTEGER',transcript:'TEXT',silent:'INTEGER NOT NULL DEFAULT 0',effect:'TEXT'}))
+    for(const [name,type] of Object.entries({interactive:'TEXT',expression_id:'TEXT',album_id:'TEXT',album_order:'INTEGER',media_spoiler:'INTEGER NOT NULL DEFAULT 0',attachment_id:'TEXT',reply_to:'INTEGER',reply_quote:'TEXT',edited_at:'TEXT',deleted_at:'TEXT',forwarded_name:'TEXT',forward_source:'INTEGER',transcript:'TEXT',silent:'INTEGER NOT NULL DEFAULT 0',effect:'TEXT'}))
       if(!columns.has(name))db.exec(`ALTER TABLE messages ADD COLUMN ${name} ${type}`);
     db.exec(`CREATE TABLE IF NOT EXISTS attachments(id TEXT PRIMARY KEY,owner_id INTEGER NOT NULL REFERENCES users(id),name TEXT NOT NULL,mime TEXT NOT NULL,size INTEGER NOT NULL,created_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS reactions(message_id INTEGER NOT NULL REFERENCES messages(id),user_id INTEGER NOT NULL REFERENCES users(id),emoji TEXT NOT NULL,PRIMARY KEY(message_id,user_id,emoji));
@@ -109,10 +110,41 @@ export function messaging({db,uploads,auth,member,broadcast,userById,json,body,t
       return visibleReply(message,uid);
     });
   }
+  // A spoiler is a visual preference on the message, never on a shared file.
+  function setMediaSpoiler(row,uid,hidden){
+    if(row.sender_id!==uid)throw error(403,'Изменить видимость может только автор');
+    if(typeof hidden!=='boolean')throw error(400,'Укажите видимость медиа');
+    const changedIds=[];
+    let members;
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      canPublish(row.chat_id,uid);
+      const chat=db.prepare('SELECT topic_deleted,parent_id FROM chats WHERE id=?').get(row.chat_id);
+      if(chat.topic_deleted)throw error(404,'Тема удалена');
+      if(chat.parent_id)member(chat.parent_id,uid);
+      const after=cutoff(row.chat_id,uid);
+      members=db.prepare(`SELECT m.id,m.media_spoiler,m.sender_id,m.expression_id,a.mime,a.admin_blocked
+        FROM messages m LEFT JOIN attachments a ON a.id=m.attachment_id
+        WHERE m.chat_id=? AND (m.id=? OR m.album_id=?) AND m.deleted_at IS NULL LIMIT 11`).all(row.chat_id,row.id,row.album_id);
+      if(!members.length||members.length>10||members.some(m=>m.id<=after||m.sender_id!==uid||m.admin_blocked||
+        m.expression_id||!/^(image|video)\//.test(m.mime)))throw error(404,'Медиа недоступно');
+      const save=db.prepare('UPDATE messages SET media_spoiler=? WHERE id=?');
+      for(const m of members)if(m.media_spoiler!==Number(hidden)){
+        save.run(Number(hidden),m.id);changedIds.push(m.id);
+      }
+      db.exec('COMMIT');
+    }catch(e){db.exec('ROLLBACK');throw e;}
+    return members.map(({id})=>{
+      const message=hydrate(get(id));
+      if(changedIds.includes(id))broadcast(row.chat_id,{type:'message-update',message,notify:false});
+      return visibleReply(message,uid);
+    });
+  }
   const clientId=value=>{if(typeof value!=='string'||!/^[a-zA-Z0-9-]{16,64}$/.test(value))throw error(400,'Некорректный идентификатор сообщения');return value;};
   function insert(chat,uid,data,{scheduledReuse=false}={}){
     canPublish(chat,uid);
     const interactive=interactivePayload(data);if(interactive&&(data.attachment_id||data.expression_id))throw error(400,'Опрос или список отправляется отдельно от вложения');
+    if(data.media_spoiler!==undefined&&typeof data.media_spoiler!=='boolean'||data.media_spoiler&&(!data.attachment_id||data.expression_id||data.forward_expression_id))throw error(400,'Спойлер доступен для фото и видео');
     if(data.silent!==undefined&&typeof data.silent!=='boolean'||data.effect!==undefined&&!['👍','👎','❤️','🔥','🎉','💩','🥰'].includes(data.effect))throw error(400,'Некорректные параметры сообщения');
     const cid=clientId(data.client_id),rawText=String(data.text||interactive?.poll?.question||interactive?.checklist?.title||''),text=rawText,reply=data.reply_to||null,source=data.forward_source||null,quote=replyQuote(data.reply_quote);
     if(data.expression_id&&(typeof data.expression_id!=='string'||!/^[a-f0-9]{32}$/.test(data.expression_id)))throw error(400,'Некорректный элемент набора');
@@ -131,10 +163,12 @@ export function messaging({db,uploads,auth,member,broadcast,userById,json,body,t
     if(attachment){const file=db.prepare('SELECT * FROM attachments WHERE id=?').get(attachment);
       if(!file&&!source&&!expression)throw Object.assign(error(404,'Файл не найден'),{code:'UPLOAD_EXPIRED'});
       if(!file||file.admin_blocked)throw error(404,'Файл не найден');
+      if(db.prepare('SELECT 1 FROM story_files WHERE file=?').get(attachment))throw error(403,'Вложение истории недоступно для отправки');
       if(!source&&!expression&&(file.owner_id!==uid||!scheduledReuse&&(db.prepare('SELECT 1 FROM messages WHERE attachment_id=?').get(attachment)||db.prepare('SELECT 1 FROM scheduled_files WHERE file=?').get(attachment))))throw error(403,'Файл уже отправлен или принадлежит другому пользователю');
+      if(data.media_spoiler&&!/^(image|video)\//.test(file.mime))throw error(400,'Спойлер доступен для фото и видео');
     }
     const result=db.prepare('INSERT INTO messages(chat_id,sender_id,text,client_id,created_at,attachment_id,reply_to,forwarded_name,forward_source,expression_id) VALUES(?,?,?,?,?,?,?,?,?,?)').run(chat,uid,text,cid,new Date().toISOString(),attachment,reply,data.forwarded_name||null,source,expression?.id||data.forward_expression_id||null);
-    const messageId=Number(result.lastInsertRowid);db.prepare('UPDATE messages SET silent=?,effect=? WHERE id=?').run(data.silent?1:0,data.effect||null,messageId);
+    const messageId=Number(result.lastInsertRowid);db.prepare('UPDATE messages SET silent=?,effect=?,media_spoiler=? WHERE id=?').run(data.silent?1:0,data.effect||null,Number(!!data.media_spoiler),messageId);
     if(quote)db.prepare('UPDATE messages SET reply_quote=? WHERE id=?').run(JSON.stringify(quote),messageId);
     if(interactive)db.prepare('UPDATE messages SET interactive=? WHERE id=?').run(JSON.stringify(interactive),messageId);
     expressions()?.recordEntities(messageId,entities);
@@ -167,6 +201,7 @@ export function messaging({db,uploads,auth,member,broadcast,userById,json,body,t
     // Startup must initialize expressions before collecting unreferenced files.
     const expressionService=expressions();
     if(!expressionService)return;
+    expireStories(db);
     const unused=db.prepare('SELECT id FROM attachments WHERE created_at<? AND NOT EXISTS (SELECT 1 FROM messages WHERE attachment_id=attachments.id) AND NOT EXISTS (SELECT 1 FROM users WHERE avatar_id=attachments.id) AND NOT EXISTS (SELECT 1 FROM profile_posts WHERE attachment_id=attachments.id AND deleted=0)').all(Date.now()-86400000);
     for(const file of unused){
       if(expressionService.fileUsed(file.id)||db.prepare('SELECT 1 FROM scheduled_files WHERE file=?').get(file.id))continue;
@@ -262,7 +297,8 @@ export function messaging({db,uploads,auth,member,broadcast,userById,json,body,t
         const attached=db.prepare('SELECT 1 FROM messages WHERE attachment_id=?').get(id);
         const accessible=db.prepare('SELECT 1 FROM messages m JOIN members c ON c.chat_id=m.chat_id JOIN chats ch ON ch.id=m.chat_id LEFT JOIN chat_visibility v ON v.chat_id=m.chat_id AND v.user_id=c.user_id WHERE m.attachment_id=? AND m.deleted_at IS NULL AND c.user_id=? AND m.id>COALESCE(v.hidden_before,0) AND ch.admin_deleted=0 AND ch.topic_deleted=0 LIMIT 1').get(id,uid);
         if(url.searchParams.has('message_id')){const mid=Number(url.searchParams.get('message_id'));if(!Number.isSafeInteger(mid)||mid<1)throw error(400,'Некорректное сообщение');const message=authorized(mid,uid);if(message.deleted_at||message.attachment_id!==id)throw error(404,'Медиа недоступно');}
-        const post=db.prepare('SELECT 1 FROM profile_posts p JOIN users u ON u.id=p.user_id WHERE p.attachment_id=? AND p.deleted=0 AND u.admin_blocked=0 AND (p.archived=0 OR p.user_id=?) LIMIT 1').get(id,uid);
+        if(file&&!file.admin_blocked&&canReadStoryFile(db,id,uid))return file;
+        const post=db.prepare('SELECT 1 FROM profile_posts p JOIN users u ON u.id=p.user_id WHERE p.attachment_id=? AND p.story_expires IS NULL AND p.deleted=0 AND u.admin_blocked=0 AND (p.archived=0 OR p.user_id=?) LIMIT 1').get(id,uid);
         const avatar=db.prepare('SELECT 1 FROM users WHERE avatar_id=? AND avatar_hidden=0').get(id);
         if(expressions()?.blockedFile(id))throw error(404,'Эмодзи заблокирован');
         const ownUpload=file?.owner_id===uid&&(!attached||db.prepare('SELECT 1 FROM scheduled_files WHERE file=?').get(id));
@@ -330,7 +366,7 @@ export function messaging({db,uploads,auth,member,broadcast,userById,json,body,t
           const file=db.prepare('SELECT mime FROM attachments WHERE id=?').get(ids[i]);
           if(!file)throw Object.assign(error(400,'Файл не найден'),{code:'UPLOAD_EXPIRED'});
           if(!file.mime.match(/^(image|video)\//))throw error(400,'В альбоме могут быть только фото и видео');
-          const result=insert(chat,uid,{client_id:cid+'-'+i,text:i===0?rawText:'',emoji_entities:i===0?data.emoji_entities:[],silent:data.silent,effect:i===0?data.effect:undefined,attachment_id:ids[i],reply_to:reply,reply_quote:data.reply_quote});
+          const result=insert(chat,uid,{client_id:cid+'-'+i,text:i===0?rawText:'',emoji_entities:i===0?data.emoji_entities:[],silent:data.silent,media_spoiler:data.media_spoiler,effect:i===0?data.effect:undefined,attachment_id:ids[i],reply_to:reply,reply_quote:data.reply_quote});
           if(!result.created)throw error(409,'Идентификатор уже использован');
           db.prepare('UPDATE messages SET album_id=? WHERE id=?').run(key,result.row.id);rows.push(get(result.row.id));
         }
@@ -365,7 +401,15 @@ export function messaging({db,uploads,auth,member,broadcast,userById,json,body,t
           }
           else if(action==='search'){
             const q=(url.searchParams.get('q')||'').trim().slice(0,200);
-            rows=q?db.prepare('SELECT m.* FROM messages m LEFT JOIN attachments a ON a.id=m.attachment_id WHERE m.chat_id=? AND m.id>? AND m.id<? AND m.deleted_at IS NULL AND (instr(casefold(m.text),casefold(?))>0 OR instr(casefold(COALESCE(a.name,\'\')),casefold(?))>0) ORDER BY m.id DESC LIMIT 50').all(chat,hidden,before,q,q):[];
+            const tag=url.searchParams.get('tag');
+            if(url.searchParams.get('tags')==='1'){
+              const tags=db.prepare('SELECT r.emoji,count(*) AS total FROM messages m JOIN reactions r ON r.message_id=m.id AND r.user_id=? WHERE m.chat_id=? AND m.id>? AND m.deleted_at IS NULL GROUP BY r.emoji ORDER BY total DESC,r.emoji LIMIT 100').all(uid,chat,hidden);
+              json(res,200,{tags});return true;
+            }
+            if(tag){
+              if(!isEmoji(tag))throw error(400,'Некорректный тег');
+              rows=db.prepare("SELECT m.* FROM messages m JOIN reactions r ON m.id=r.message_id AND r.user_id=? AND r.emoji=? LEFT JOIN attachments a ON a.id=m.attachment_id WHERE m.chat_id=? AND m.id>? AND m.id<? AND m.deleted_at IS NULL AND (?='' OR instr(casefold(m.text),casefold(?))>0 OR instr(casefold(COALESCE(a.name,'')),casefold(?))>0) ORDER BY m.id DESC LIMIT 50").all(uid,tag,chat,hidden,before,q,q,q);
+            }else rows=q?db.prepare('SELECT m.* FROM messages m LEFT JOIN attachments a ON a.id=m.attachment_id WHERE m.chat_id=? AND m.id>? AND m.id<? AND m.deleted_at IS NULL AND (instr(casefold(m.text),casefold(?))>0 OR instr(casefold(COALESCE(a.name,\'\')),casefold(?))>0) ORDER BY m.id DESC LIMIT 50').all(chat,hidden,before,q,q):[];
           }else if(url.searchParams.has('around')){
             const around=Number(url.searchParams.get('around'));
             if(!Number.isSafeInteger(around)||around<=hidden||!db.prepare('SELECT 1 FROM messages WHERE id=? AND chat_id=?').get(around,chat))throw error(404,'Сообщение не найдено');
@@ -375,11 +419,11 @@ export function messaging({db,uploads,auth,member,broadcast,userById,json,body,t
         json(res,200,rows.map(row=>visibleHydrate(row,uid)));return true;
       }
       if(action==='messages'&&method==='POST'){
-        const data=await body(req);const result=insert(chat,uid,{text:data.text,client_id:data.client_id,attachment_id:data.attachment_id,reply_to:data.reply_to,reply_quote:data.reply_quote,expression_id:data.expression_id,emoji_entities:data.emoji_entities,poll:data.poll,checklist:data.checklist,silent:data.silent,effect:data.effect});
+        const data=await body(req);const result=insert(chat,uid,{text:data.text,client_id:data.client_id,attachment_id:data.attachment_id,reply_to:data.reply_to,reply_quote:data.reply_quote,expression_id:data.expression_id,emoji_entities:data.emoji_entities,poll:data.poll,checklist:data.checklist,silent:data.silent,media_spoiler:data.media_spoiler,effect:data.effect});
         const message=hydrate(result.row);if(result.created)broadcast(chat,{type:'message',message});onMessage(result.row);json(res,result.created?201:200,visibleReply(message,uid));return true;
       }
     }
-    const messageMatch=path.match(/^\/api\/messages\/(\d+)(?:\/(edit|delete|react|pin|forward|transcribe|vote|check|album-order))?$/);
+    const messageMatch=path.match(/^\/api\/messages\/(\d+)(?:\/(edit|delete|react|pin|forward|transcribe|vote|check|album-order|media-spoiler))?$/);
     if(messageMatch){
       let row=authorized(Number(messageMatch[1]),uid);const action=messageMatch[2];
       if(method==='GET'&&!action){json(res,200,visibleHydrate(row,uid));return true;}
@@ -414,6 +458,7 @@ export function messaging({db,uploads,auth,member,broadcast,userById,json,body,t
       const data=await body(req);
       row=authorized(Number(messageMatch[1]),uid);
       if(row.deleted_at){if(action==='delete'&&(row.sender_id===uid||canModerate(row.chat_id,uid))){json(res,200,visibleHydrate(row,uid));return true;}throw error(410,'Сообщение удалено');}
+      if(action==='media-spoiler'){json(res,200,setMediaSpoiler(row,uid,data.hidden));return true;}
       if(action==='album-order'){json(res,200,reorderAlbum(row,uid,data.message_ids));return true;}
       let reactionEvent;
       if(action==='vote'||action==='check'){
@@ -458,7 +503,7 @@ export function messaging({db,uploads,auth,member,broadcast,userById,json,body,t
         else db.prepare('DELETE FROM pins WHERE message_id=?').run(row.id);
       }else if(action==='forward'){
         const chat=Number(data.chat_id);member(chat,uid);
-        const result=insert(chat,uid,{text:row.text,attachment_id:row.attachment_id,forwarded_name:row.forwarded_name||userById(row.sender_id).name,forward_source:row.id,client_id:data.client_id,emoji_entities:expressions()?.hydrateEntities(row.id),forward_expression_id:row.expression_id,...(row.interactive?JSON.parse(row.interactive):{})});
+        const result=insert(chat,uid,{text:row.text,attachment_id:row.attachment_id,forwarded_name:row.forwarded_name||userById(row.sender_id).name,forward_source:row.id,media_spoiler:!!row.media_spoiler,client_id:data.client_id,emoji_entities:expressions()?.hydrateEntities(row.id),forward_expression_id:row.expression_id,...(row.interactive?JSON.parse(row.interactive):{})});
         const message=hydrate(result.row);if(result.created)broadcast(chat,{type:'message',message});json(res,result.created?201:200,message);return true;
       }else return false;
       const updated=get(row.id);changed(updated,reactionEvent?{reaction:reactionEvent}:{});json(res,200,visibleReply(hydrate(updated),uid));return true;

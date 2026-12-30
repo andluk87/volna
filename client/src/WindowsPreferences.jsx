@@ -1,6 +1,7 @@
 import React,{createContext,useContext,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {Icon,Avatar} from './ui';
 import Dialog from './Dialog';
+import {ProfileContext} from './Profile';
 import CallPrivacy from './CallPrivacy';
 import {DesktopUpdateSettings} from './Desktop';
 import {messageId,request} from './api';
@@ -41,13 +42,20 @@ function Scale(){
    <label className="wp-zoom"><input type="range" min="75" max="200" step="5" aria-label="Масштаб интерфейса" disabled={saving||prefs.systemScale} value={percentage} onChange={event=>setValue(+event.target.value)} onPointerUp={commit} onKeyUp={commit} onBlur={commit} onPointerCancel={()=>setValue(null)}/><output>{percentage}%</output></label>
  </Section>;
 }
-function Advanced(){
+function Advanced({onData}){
  const {prefs,report}=useContext(Preferences);
  const bridge=window.volnaDesktop;
  const restartNeeded=prefs&&bridge.windowFrame&&prefs.systemFrame!==(bridge.windowFrame==='native');
  return <>
   {prefs&&<>
-   <Section title="Окно">
+   <Section title="Данные и память">
+    {bridge.connectionSettings&&<button className="wp-navigation" onClick={()=>bridge.connectionSettings().catch(()=>report('Не удалось открыть параметры Windows.'))}><Glyph name="sliders"/>Тип соединения<small>Прокси Windows</small></button>}
+    <button className="wp-navigation" onClick={onData}><Glyph name="archive"/>Управление памятью устройства</button>
+    {bridge.openDownloads&&<button className="wp-navigation" onClick={()=>bridge.openDownloads().catch(()=>report('Не удалось открыть папку загрузок.'))}><Glyph name="folder"/>Загрузки</button>}
+   </Section>
+   <Section title="Название окна">
+    <Check name="showChatTitle" label="Показывать название чата"/>
+    <Check name="showUnreadTitle" label="Счётчик непрочитанных сообщений"/>
     <Check name="systemFrame" label="Системная рамка окна"/>
     {restartNeeded&&<><p>Рамка изменится при следующем запуске Волны.</p>{bridge.restart&&<button className="wp-link" onClick={()=>bridge.restart().catch(()=>report('Завершите звонок и дождитесь окончания передачи файлов.'))}>Перезапустить Волну</button>}</>}
    </Section>
@@ -55,14 +63,23 @@ function Advanced(){
     <Check name="tray" label="Показывать иконку в трее"/>
     <Check name="taskbar" label="Показывать иконку на панели задач" disabled={!prefs.tray}/>
     <Check name="monochrome" label="Использовать монохромную иконку" disabled={!prefs.tray}/>
+    {prefs.startupAvailable&&<>
+     <Check name="autoStart" label="Запускать Волну при запуске системы" disabled={prefs.startupBlocked}/>
+     {prefs.startupBlocked&&<p>Автозапуск отключён в параметрах Windows. Включите Волну в разделе «Приложения → Автозагрузка».</p>}
+     <Check name="startMinimized" label="Запускать в свёрнутом виде" disabled={!prefs.tray||!prefs.autoStart}/>
+     <p>Сворачивать в трей можно при автозапуске с Windows. При обычном запуске окно откроется сразу.</p>
+    </>}
    </Section>
+   {typeof prefs.spellcheck==='boolean'&&<Section title="Проверка орфографии">
+    <Check name="spellcheck" label="Системная проверка орфографии"/>
+   </Section>}
    <Section title="Обновления приложения">
     <Check name="autoUpdate" label="Автоматически проверять обновления"/>
     <Check name="beta" label="Получать бета-версии"/>
    </Section>
   </>}
   <DesktopUpdateSettings/>
-  {bridge.connectionSettings&&<Section title="Подключение"><button className="wp-link" onClick={()=>bridge.connectionSettings().catch(()=>report('Не удалось открыть параметры Windows.'))}>Настроить прокси в Windows</button></Section>}
+  {!prefs&&bridge.connectionSettings&&<Section title="Подключение"><button className="wp-link" onClick={()=>bridge.connectionSettings().catch(()=>report('Не удалось открыть параметры Windows.'))}>Настроить прокси в Windows</button></Section>}
  </>;
 }
 function Privacy({token}){
@@ -102,10 +119,21 @@ function Privacy({token}){
 export function FolderBarSettings(){
  const context=useContext(Preferences);
  if(!context?.onFolderBarChange)return null;
- return <Section title="Расположение вкладок">
+ return <>
+ {context.onFolderTagsChange&&<Section>
+  <label className="wp-switch">Теги для чатов<input type="checkbox" role="switch" checked={context.folderTags} onChange={event=>context.onFolderTagsChange(event.target.checked)}/></label>
+  <p className="wp-help">Названия папок рядом с каждым чатом в списке.</p>
+ </Section>}
+ <Section title="Расположение вкладок">
   {[['side','Слева от чатов'],['top','Над чатами']].map(([position,label])=>
    <label className="wp-choice" key={position}><input type="radio" name="desktop-folders" checked={context.folderBar===position} onChange={()=>context.onFolderBarChange(position)}/>{label}</label>)}
- </Section>;
+  {context.onFolderStyleChange&&<>
+   <h3>Отображение вкладок</h3>
+   {[['auto','По умолчанию'],['labels','Только названия'],['both','Названия и значки'],['icons','Только значки']].map(([value,label])=>
+    <label key={value} className="wp-choice"><input type="radio" name="desktop-folder-style" checked={context.folderStyle===value} onChange={()=>context.onFolderStyleChange(value)}/>{label}</label>)}
+  </>}
+ </Section>
+ </>;
 }
 
 const variants=[['day','Классика','#9fdf93','#fff'],['light','Дневная','#81cae8','#e0f6ff'],['tinted','Цветная','#485a64','#62accf'],['night','Ночная','#34444e','#66808c']];
@@ -150,16 +178,18 @@ export default function WindowsPreferences(props){
  return <SettingsWindow {...props}/>;
 }
 
-function SettingsWindow({screen,onClose,onBack,onPage,onAppearancePage,actions,me,token,onTheme,onLogout,demo,online,version,folderBar,onFolderBarChange,children}){
+function SettingsWindow({screen,onClose,onBack,onPage,onAppearancePage,actions,me,token,onTheme,onLogout,demo,online,version,folderBar,onFolderBarChange,folderStyle="auto",onFolderStyleChange,folderTags=false,onFolderTagsChange,children}){
  const bridge=window.volnaDesktop;
  const [prefs,setPrefs]=useState(null),[saving,setSaving]=useState(false),[error,report]=useState('');
  const [section,setSection]=useState(''),[search,setSearch]=useState(false),[query,setQuery]=useState(''),[menu,setMenu]=useState(false);
+ const [editProfile,setEditProfile]=useState(false);
  const scroll=useRef(null),lastPosition=useRef(0),frame=useRef(null),overflow=useRef(null);
  const home=screen==='settings'&&!section;
  useEffect(()=>{
   let live=true;
   if(bridge.preferences&&bridge.setPreferences)bridge.preferences().then(value=>{if(live)setPrefs(value);}).catch(()=>{if(live)report('Не удалось прочитать настройки Windows.');});
-  return()=>{live=false;};
+  const unsubscribe=bridge.onPreferences?.(value=>{if(live)setPrefs(value);});
+  return()=>{live=false;unsubscribe?.();};
  },[bridge]);
  async function save(patch){
   setSaving(true);
@@ -196,7 +226,8 @@ function SettingsWindow({screen,onClose,onBack,onPage,onAppearancePage,actions,m
    event.preventDefault();event.stopPropagation();setMenu(false);setSearch(true);
   }
  }
- function open(id){
+ function open(id,edit=false){
+  setEditProfile(id==='profile'&&edit);
   lastPosition.current=scroll.current?.scrollTop||0;
   setMenu(false);
   if(id==='advanced'||id==='privacy'){setSection(id);return;}
@@ -212,8 +243,8 @@ function SettingsWindow({screen,onClose,onBack,onPage,onAppearancePage,actions,m
   ['notifications','bell','Уведомления и звуки','сообщения громкость счётчик расположение оповещения'],
   ['privacy','lock','Конфиденциальность','номер телефона видимость в сети блокировка доступ звонки'],
   ['appearance','chat','Настройки чатов','внешний вид размер текста шрифт оформление цвет тема время'],
-  ['folders','folder','Папки чатов','вкладки слева сверху расположение'],
-  ['advanced','sliders','Продвинутые настройки','обновления окно иконка трей панель задач подключение прокси'],
+  ['folders','folder','Папки чатов','вкладки слева сверху расположение только значки теги названия'],
+  ['advanced','sliders','Продвинутые настройки','обновления окно название заголовок иконка трей панель задач подключение прокси запуск автозапуск автозагрузка система свёрнутом загрузки проверка орфографии'],
   ['sound','speaker','Звук и камера','микрофон устройства колонки наушники видео'],
   ['power','battery','Заряд батареи и анимация','энергосбережение'],
   ['data','archive','Данные и хранилище','очистить кэш кеш память файлы'],
@@ -228,11 +259,11 @@ function SettingsWindow({screen,onClose,onBack,onPage,onAppearancePage,actions,m
   return <button className="settings-row" key={id} onClick={()=>open(id)}><Glyph name={icon}/>{label}</button>;
  }
  const title=section==='advanced'?'Продвинутые настройки':section==='privacy'?'Конфиденциальность':'Настройки';
- return <Preferences.Provider value={{prefs,save,saving,report,folderBar,onFolderBarChange}}>
+ return <Preferences.Provider value={{prefs,save,saving,report,folderBar,onFolderBarChange,folderStyle,onFolderStyleChange,folderTags,onFolderTagsChange}}>
   <Dialog title="Настройки" className="desktop-settings-dialog wp-dialog" onClose={onClose}>
    <div ref={frame} className="wp-frame" onKeyDown={keys} tabIndex={-1}>
     <div key={section||screen} className={'wp-panel '+(home?'wp-return':'wp-enter')}>
-     {screen!=='settings'?children:
+     {screen!=='settings'?<ProfileContext.Provider value={{editing:editProfile,online}}>{children}</ProfileContext.Provider>:
       <aside className="sidebar settings-sidebar" data-screen={section||screen}>
        <header className="sidebar-page-head wp-head">
         {(!home||search)&&<button className="icon-button" aria-label={home?'Закрыть поиск настроек':'Назад к настройкам'} onClick={back}><Glyph name="back"/></button>}
@@ -242,7 +273,7 @@ function SettingsWindow({screen,onClose,onBack,onPage,onAppearancePage,actions,m
          <div ref={overflow} className="wp-overflow">
           <button className="icon-button" aria-label="Действия с аккаунтом" aria-expanded={menu} onClick={()=>setMenu(!menu)}><Glyph name="dots"/></button>
           {menu&&<div className="wp-popup">
-           <button onClick={()=>open('profile')}><Glyph name="edit"/>Редактировать профиль</button>
+           <button onClick={()=>open('profile',true)}><Glyph name="edit"/>Редактировать профиль</button>
            <button onClick={()=>{setMenu(false);onTheme();}}><Glyph name="moon"/>Переключить тему</button>
            <button className="danger" onClick={()=>{setMenu(false);onLogout();}}><Glyph name="logout"/>{demo?'Выйти из демо':'Выйти'}</button>
           </div>}
@@ -250,7 +281,7 @@ function SettingsWindow({screen,onClose,onBack,onPage,onAppearancePage,actions,m
         </>}
        </header>
        <div ref={scroll} className="sidebar-page-scroll">
-        {section==='privacy'?<Privacy key={me?.id} token={token}/>:section==='advanced'?<Advanced/>:<>
+        {section==='privacy'?<Privacy key={me?.id} token={token}/>:section==='advanced'?<Advanced onData={()=>{setSection('');onPage('data');}}/>:<>
          {!search&&<button className="settings-account" onClick={()=>open('profile')}>
           <Avatar name={me?.name} id={me?.id} src={me?.avatar_url} token={token}/>
           <strong>{me?.name}</strong><small>{demo?'Демонстрация':online?'в сети':'Переподключение…'}</small>

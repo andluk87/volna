@@ -40,10 +40,18 @@ test('only the author can atomically reorder a visible album, without replacing 
  const files=['a','b','c'].map(key=>key.repeat(48));
  for(const id of files)app.db.prepare('INSERT INTO attachments(id,owner_id,name,mime,size,created_at) VALUES(?,?,?,?,?,?)')
   .run(id,alice.user.id,id[0]+'.jpg','image/jpeg',42,Date.now());
- const payload={attachment_ids:files,text:'Первая подпись',client_id:randomUUID()};
+ const payload={media_spoiler:true,attachment_ids:files,text:'Первая подпись',client_id:randomUUID()};
  const album=await request(alice,'/chats/'+chat+'/album',payload,201);
  const ids=album.map(m=>m.id),[a,b,c]=ids,order=[c,a,b];
  const view='/chats/'+chat+'/media?album_id='+encodeURIComponent(album[0].album_id);
+ assert.ok(album.every(m=>m.media_spoiler===1));
+ const cover=(user,hidden,status)=>request(user,'/messages/'+a+'/media-spoiler',{hidden},status);
+ await cover(bob,false,403);
+ await cover(other,false,404);
+ await cover(alice,'false',400);
+ assert.ok((await request(bob,view)).every(m=>m.media_spoiler===1));
+ assert.ok((await cover(alice,false)).every(m=>!m.media_spoiler));
+ assert.deepEqual((await request(bob,view)).map(m=>m.attachment.id),files);
  const reorder=(user,message_ids,status=200,anchor=a)=>request(user,'/messages/'+anchor+'/album-order',{message_ids},status);
  await request(alice,'/messages/'+b+'/edit',{text:'Вторая подпись'});
  // Simulate upgrading an existing database with a previously delivered album.
@@ -60,9 +68,19 @@ test('only the author can atomically reorder a visible album, without replacing 
  app.db.prepare('UPDATE chats SET admin_locked=0 WHERE id=?').run(chat);
  app.db.prepare('UPDATE attachments SET admin_blocked=1 WHERE id=?').run(files[1]);
  await reorder(alice,order,404);
+ await cover(alice,true,404);
  app.db.prepare('UPDATE attachments SET admin_blocked=0 WHERE id=?').run(files[1]);
  assert.ok((await request(bob,view)).every(m=>m.album_order===null));
 
+ assert.ok((await cover(alice,true)).every(m=>m.media_spoiler===1));
+ assert.ok((await request(bob,view)).every(m=>m.media_spoiler===1));
+ const tag='/chats/'+chat+'/search?tag='+encodeURIComponent('🔥');
+ await request(alice,'/messages/'+a+'/react',{emoji:'🔥',active:true});
+ assert.deepEqual((await request(alice,tag)).map(m=>m.id),[a]);
+ assert.deepEqual((await request(alice,tag+'&q=absent')),[]);
+ assert.deepEqual((await request(bob,tag)),[]);
+ assert.deepEqual((await request(alice,'/chats/'+chat+'/search?tags=1')).tags,[{emoji:'🔥',total:1}]);
+ await request(alice,'/messages/'+a+'/react',{emoji:'🔥',active:false});
  const stream=await fetch(base+'/events',{headers:{Authorization:'Bearer '+bob.token},signal:AbortSignal.timeout(10000)});
  assert.equal(stream.status,200);
  const reader=stream.body.getReader(),decoder=new TextDecoder();
@@ -94,6 +112,21 @@ test('only the author can atomically reorder a visible album, without replacing 
  const gallery=await request(bob,'/chats/'+chat+'/media?type=photo_video&direction=around');
  assert.deepEqual(gallery.items.map(m=>m.positionInAlbum),[1,2,0]);
  assert.deepEqual((await reorder(alice,order)).map(m=>m.id),order);
+ const forwarded=await request(bob,'/messages/'+a+'/forward',{client_id:randomUUID(),chat_id:chat},201);
+ assert.equal(forwarded.media_spoiler,1);
+ assert.equal(forwarded.attachment.id,files[0]);
+ await request(bob,'/messages/'+forwarded.id+'/media-spoiler',{hidden:false});
+ assert.ok((await request(bob,view)).every(m=>m.media_spoiler===1),'forward visibility is independent');
+ const scheduleFile='d'.repeat(48);
+ app.db.prepare('INSERT INTO attachments(id,owner_id,name,mime,size,created_at) VALUES(?,?,?,?,?,?)')
+  .run(scheduleFile,alice.user.id,'video.mp4','video/mp4',42,Date.now());
+ const job=await request(alice,'/chats/'+chat+'/scheduled',{text:'Видео',client_id:randomUUID(),attachment_id:scheduleFile,
+  media_spoiler:true,schedule_at:Date.now()+3600000},201);
+ await restart();
+ await request(alice,'/scheduled/'+job.id+'/send',{});
+ const sent=(await request(bob,'/chats/'+chat+'/messages')).find(m=>m.attachment?.id===scheduleFile);
+ assert.equal(sent.media_spoiler,1);
+ assert.equal((await request(alice,'/messages/'+sent.id+'/media-spoiler',{hidden:false}))[0].media_spoiler,0);
  await request(alice,'/messages/'+c+'/delete',{});
  await reorder(alice,order,410,c);
  await reorder(alice,order,409);

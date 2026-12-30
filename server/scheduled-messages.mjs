@@ -6,6 +6,8 @@ export function scheduledMessages({db,member,canPublish,send,isOnline=()=>false,
  CREATE INDEX IF NOT EXISTS scheduled_due ON scheduled_messages(status,due);
  CREATE TABLE IF NOT EXISTS scheduled_files(job INTEGER NOT NULL REFERENCES scheduled_messages(id) ON DELETE CASCADE,file TEXT NOT NULL REFERENCES attachments(id),PRIMARY KEY(job,file));
  CREATE INDEX IF NOT EXISTS scheduled_files_file ON scheduled_files(file);`);
+ const storyFile=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='story_files'").get()
+   ?db.prepare('SELECT 1 FROM story_files WHERE file=?'):null;
  const cols=new Set(db.prepare('PRAGMA table_info(scheduled_messages)').all().map(r=>r.name));
  for(const [name,type]of Object.entries({repeat_rule:'TEXT',occurrence:'INTEGER NOT NULL DEFAULT 0',initial_due:'INTEGER',request_key:'TEXT'}))if(!cols.has(name))db.exec(`ALTER TABLE scheduled_messages ADD COLUMN ${name} ${type}`);
  db.prepare('UPDATE scheduled_messages SET initial_due=due WHERE initial_due IS NULL').run();
@@ -18,16 +20,18 @@ export function scheduledMessages({db,member,canPublish,send,isOnline=()=>false,
   if(typeof payload.text!=='string'||payload.text.length>4000||!payload.text.trim()&&!payload.attachment_id&&!payload.attachment_ids?.length)throw fail(400,'Введите текст или прикрепите файл');
   const ids=payload.attachment_ids||[payload.attachment_id].filter(Boolean);
   if(!Array.isArray(ids)||payload.attachment_ids!==undefined&&ids.length===0||ids.length>10||new Set(ids).size!==ids.length||ids.some(id=>typeof id!=='string'||!/^[a-f0-9]{48}$/.test(id)))throw fail(400,'Некорректные вложения');
+  if(payload.media_spoiler!==undefined&&typeof payload.media_spoiler!=='boolean'||payload.media_spoiler&&!ids.length)throw fail(400,'Спойлер доступен для фото и видео');
   for(const id of ids){
-   const f=db.prepare('SELECT owner_id,admin_blocked,size FROM attachments WHERE id=?').get(id);
+   const f=db.prepare('SELECT owner_id,admin_blocked,size,mime FROM attachments WHERE id=?').get(id);
    if(!f)throw Object.assign(fail(403,'Вложение недоступно для отправки'),{code:'UPLOAD_EXPIRED'});
-   if(f.owner_id!==uid||f.admin_blocked||!f.size||!reuse.has(id)&&db.prepare('SELECT 1 FROM messages WHERE attachment_id=?').get(id))throw fail(403,'Вложение недоступно для отправки');
+   if(f.owner_id!==uid||f.admin_blocked||!f.size||storyFile?.get(id)||!reuse.has(id)&&db.prepare('SELECT 1 FROM messages WHERE attachment_id=?').get(id))throw fail(403,'Вложение недоступно для отправки');
+   if(payload.media_spoiler&&!/^(image|video)\//.test(f.mime))throw fail(400,'Спойлер доступен для фото и видео');
   }
   return ids;
  }
  function create(chat,uid,data){
   if(typeof data.client_id!=='string'||!/^[a-zA-Z0-9-]{16,48}$/.test(data.client_id)||typeof data.when_online!=='boolean'&&data.when_online!==undefined)throw fail(400,'Некорректный запрос отложенной отправки');
-  const payload=Object.fromEntries(['text','attachment_id','attachment_ids','reply_to','reply_quote','emoji_entities','silent','effect','client_id'].filter(key=>data[key]!==undefined).map(key=>[key,data[key]]));payload.text=String(payload.text||'');
+  const payload=Object.fromEntries(['text','attachment_id','attachment_ids','reply_to','reply_quote','emoji_entities','silent','effect','client_id','media_spoiler'].filter(key=>data[key]!==undefined).map(key=>[key,data[key]]));payload.text=String(payload.text||'');
   if(payload.silent!==undefined&&typeof payload.silent!=='boolean'||payload.effect!==undefined&&!['👍','👎','❤️','🔥','🎉','💩','🥰'].includes(payload.effect))throw fail(400,'Некорректные параметры сообщения');
   const online=data.when_online===true,due=online?0:Number(data.schedule_at),repeat=rule(data,online);
   let peer=null;

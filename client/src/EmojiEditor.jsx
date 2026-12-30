@@ -18,14 +18,17 @@ export default forwardRef(function EmojiEditor({value,entities=[],token,selectio
  useLayoutEffect(()=>{selection.current=[value.length,value.length];const el=root.current;
   // React restores both selection endpoints when a modal returns focus.
   // Provide the same writable bounds as a textarea, including a collapsed caret.
+  // React clamps the restored endpoints using element.value.length.
+  // content() includes the text represented by atomic emoji nodes.
   Object.defineProperties(el,{
+   value:{configurable:true,get:()=>content(el).text},
    selectionStart:{configurable:true,get:()=>selectionOffsets(el)[0],set(start){
     const end=Math.max(start,selectionOffsets(el)[1]);select(el,start,end);
    }},
    selectionEnd:{configurable:true,get:()=>selectionOffsets(el)[1],set(end){
     const start=Math.min(end,selectionOffsets(el)[0]);select(el,start,end);
    }}
-  });el.setSelectionRange=(a,b)=>select(el,a,b);return()=>{delete el.selectionStart;delete el.selectionEnd;delete el.setSelectionRange;};},[]);
+  });el.setSelectionRange=(a,b)=>select(el,a,b);return()=>{delete el.value;delete el.selectionStart;delete el.selectionEnd;delete el.setSelectionRange;};},[]);
  function replay(kind){const h=history.current,from=kind==='undo'?h.past:h.future,to=kind==='undo'?h.future:h.past,next=from.pop();if(!next)return;to.push(h.current);h.current=next;h.replay=true;selection.current=next.selection;onChange({target:{value:next.text},entities:next.entities});requestAnimationFrame(()=>{root.current?.focus();root.current?.setSelectionRange(...next.selection);});}
  useLayoutEffect(()=>{const h=history.current;if(h.current.text!==value||JSON.stringify(h.current.entities)!==JSON.stringify(entities)){if(!h.replay){h.past.push(h.current);h.past=h.past.slice(-100);h.future=[];}h.current={text:value,entities,selection:[...selection.current]};}h.replay=false;root.current.undo=()=>replay('undo');root.current.redo=()=>replay('redo');},[signature]);
  useEffect(()=>window.volnaDesktop?.onEditorCommand?.(kind=>{if(document.activeElement===root.current&&['undo','redo'].includes(kind))replay(kind);}),[signature]);

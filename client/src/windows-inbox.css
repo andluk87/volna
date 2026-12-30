@@ -248,3 +248,140 @@
  margin-right:4px;
  vertical-align:-2px;
 }
+
+/* Unread shortcuts inside the search field reuse the chat row's avatar. */
+:root[data-desktop=true] .app>.sidebar .sidebar-head .search input {min-width:0;flex:1}
+:root[data-desktop=true] .sidebar .dialog-shortcuts {display:flex;isolation:isolate;flex-shrink:0}
+:root[data-desktop=true] .sidebar .dialog-shortcuts button {
+ display:grid;place-items:center;position:relative;
+ width:27px;height:27px;border-radius:50%;padding:1px;
+ background:linear-gradient(40deg,#1ca5e3,#1bdf75);box-shadow:0 0 0 1px var(--input);
+}
+:root[data-desktop=true] .sidebar .dialog-shortcuts button+button {margin-left:-11px}
+:root[data-desktop=true] .sidebar .dialog-shortcuts .avatar {
+ border:2px solid var(--input);width:25px;height:25px;font-size:9px;font-weight:600;
+}
+:root[data-desktop=true] .sidebar .dialog-shortcuts button:is(:hover,:focus-visible) {z-index:1}
+:root[data-desktop=true] .app>.sidebar .chat-list .dialog-status {font-size:15px;line-height:20px}
+:root[data-desktop=true] .app>.sidebar .chat-list .dialog-sender {color:var(--dialog-link);font-weight:500}
+:root[data-desktop=true] .app>.sidebar .chat-list .chat-row.active .dialog-sender {color:inherit}
+:root[data-desktop=true] .app>.sidebar .chat-row:not(.active) .chat-folder-tag {
+ background:color-mix(in srgb,var(--dialog-link) 14%,transparent);color:var(--dialog-link)
+}
+:root[data-desktop=true] .app>.sidebar .chat-list .archive-entry .archive-copy {
+ display:flex;flex-direction:column;align-items:flex-start;overflow:hidden;gap:3px;
+}
+:root[data-desktop=true] .app>.sidebar .chat-list .archive-copy small {
+ display:block;text-overflow:ellipsis;white-space:nowrap;max-width:100%;overflow:hidden;line-height:20px;
+}
+:root[data-desktop=true] .app>.sidebar .chat-list .archive-entry>.badge {
+ align-self:flex-end;background:var(--dialog-muted-counter);color:white;
+ margin:0 0 3px auto;border-radius:11px;min-width:20px;line-height:20px;
+ flex:none;font-size:12px;padding:0 5px;text-align:center;
+}
+:root[data-desktop=true] .app>.sidebar .chat-list .archive-entry>.unread-dot {height:12px;min-width:12px}
+:root[data-desktop=true] .app>.sidebar:not(.search-sidebar)>.chat-list {padding-bottom:0}
+:root[data-desktop=true] .sidebar .dialog-write-space {height:76px;flex-shrink:0}
+:root[data-desktop=true] .app>.sidebar .dialog-write-anchor[data-space=false] .desktop-write:not(:focus-visible) {
+ opacity:0;pointer-events:none;
+}
+
+/* For automatic placement the side rail uses both, the top strip text only. */
+:root[data-desktop=true] .app>.sidebar .desktop-folder-rail .rail-art {display:grid;place-items:center}
+:root[data-desktop=true] .app>.sidebar .desktop-folder-rail[aria-orientation=vertical] .rail-art>svg {width:32px;height:30px}
+:root[data-desktop=true] .app>.sidebar .desktop-folder-rail[data-display=labels] :is(.rail-art,.folder-rail-edit>svg),
+:root[data-desktop=true] .app>.sidebar .desktop-folder-rail[data-display=icons] .rail-caption {display:none}
+:root[data-desktop=true] .app>.sidebar .desktop-folder-rail[data-display=labels] .folder-rail-icon:not(:has(.folder-unread:not(:empty))) {display:none}
+:root[data-desktop=true] .app>.sidebar .desktop-folder-rail[data-display=labels] .folder-rail-icon {
+ height:17px;width:auto;order:1;
+}
+:root[data-desktop=true] .app>.sidebar .desktop-folder-rail[data-display=labels] button .folder-unread:not(:empty) {
+ position:static;box-shadow:none;
+}
+:root[data-desktop=true] .app>.sidebar .desktop-folder-rail[data-display=labels][aria-orientation=vertical]>button {
+ min-height:46px;font-size:12px;
+}
+:root[data-desktop=true] .app>.sidebar .desktop-folder-rail[data-display=icons][aria-orientation=vertical]>button {min-height:50px}
+:root[data-desktop=true] .app>.sidebar .desktop-folder-rail button[data-folder-drop] {
+ box-shadow:inset 0 0 0 2px var(--rail-accent);background:var(--dialog-hover);
+}
+:root[data-desktop=true] .app>.sidebar .desktop-folder-rail button:focus-visible {outline-offset:-3px}
+:root[data-desktop=true] .app>.sidebar .chat-row-wrap .chat-actions-content {
+ width:min(262px,calc(100vw - 16px));border-radius:7px;box-shadow:0 3px 14px #0005;
+ padding:5px 0;overscroll-behavior:contain;
+}
+:root[data-desktop=true] .app>.sidebar .chat-actions .chat-actions-content :is(button,summary) {
+ display:flex;align-items:center;width:100%;border-radius:0;gap:14px;min-height:36px;
+ padding:7px 15px;font-size:14px;font-weight:400;text-align:left;
+}
+:root[data-desktop=true] .app>.sidebar .chat-actions-content svg {
+ flex:0 0 19px;width:19px;height:19px;color:var(--muted);
+}
+:root[data-desktop=true] .app>.sidebar .chat-actions-content .chat-folder-submenu button {padding-left:26px}
+:root[data-desktop=true] .app>.sidebar .chat-actions-content .chat-folder-submenu [aria-pressed=true] svg {color:var(--dialog-link)}
+:root[data-desktop=true] .app>.sidebar .chat-actions-content .danger svg {color:inherit}
+
+/* Keep drawer actions separate from the profile button for keyboard users. */
+:root[data-desktop=true] .sidebar .main-menu .drawer-head .menu-account {color:var(--text);display:flex;align-items:start}
+:root[data-desktop=true] .sidebar .main-menu .drawer-head:has(.drawer-status) .menu-account small {visibility:hidden}
+:root[data-desktop=true] .sidebar .main-menu .drawer-head .drawer-status {
+ position:absolute;bottom:10px;left:25px;
+ max-width:calc(100% - 78px);white-space:nowrap;text-overflow:ellipsis;overflow:hidden;
+ padding:0;line-height:20px;font-size:14px;font-weight:400;
+ text-align:left;color:var(--dialog-link);background:none;
+}
+:root[data-desktop=true] .sidebar .main-menu .drawer-status:hover,
+:root[data-desktop=true] .sidebar .main-menu .menu-version button:hover {text-decoration:underline}
+:root[data-desktop=true] .sidebar .main-menu .menu-version button {
+ padding:0;color:inherit;text-align:left;font-size:13px;font-weight:400;background:none;
+}
+:root[data-desktop=true] .sidebar .main-menu .app-menu-content .drawer-news small {
+ color:white;background:var(--dialog-counter);margin-left:-12px;padding:2px 4px;
+ border-radius:4px;font-size:10px;
+}
+:root[data-desktop=true] .modal:is(.windows-status,.windows-about) {
+ width:min(360px,calc(100vw - 16px));background:var(--panel);color:var(--text);
+ border-radius:8px;max-height:calc(100dvh - var(--window-titlebar-height,0px) - 24px);
+ overflow:auto;padding:16px 21px;text-align:left;overscroll-behavior:contain;
+}
+:root[data-desktop=true] .modal.windows-status :is(p,label,small) {font-size:14px;line-height:1.45}
+:root[data-desktop=true] .modal.windows-status .status-choices {
+ display:grid;grid-template-columns:repeat(6,1fr);gap:3px;margin:12px 0
+}
+:root[data-desktop=true] .modal.windows-status .status-choices button {
+ display:grid;place-items:center;height:40px;padding:0;font-size:23px;border-radius:6px
+}
+:root[data-desktop=true] .modal.windows-status .status-choices button:hover,
+:root[data-desktop=true] .modal.windows-status footer button:hover {background:var(--hover)}
+:root[data-desktop=true] .modal.windows-status .status-choices [aria-pressed=true] {
+ box-shadow:inset 0 0 0 2px var(--desktop-blue,var(--accent))
+}
+:root[data-desktop=true] .modal.windows-status label {display:flex;justify-content:space-between;align-items:center}
+:root[data-desktop=true] .modal.windows-status label input {
+ max-width:50%;height:38px;text-align:center;padding:0 6px;background:var(--input);border:0;border-radius:7px;font-size:19px
+}
+:root[data-desktop=true] .modal.windows-status footer {display:flex;justify-content:flex-end;flex-wrap:wrap;margin-top:12px}
+:root[data-desktop=true] .modal.windows-status footer button {
+ padding:8px 7px;font-weight:500;font-size:14px;color:var(--desktop-blue,var(--accent))
+}
+:root[data-desktop=true] .modal.windows-status footer button:disabled {opacity:.55}
+@keyframes inbox-drawer {from{transform:translateX(-100%)}}
+@keyframes inbox-backdrop {from{opacity:0}}
+@media(prefers-reduced-motion:no-preference) {
+ :root[data-desktop=true]:not([data-animations=false]) .sidebar .main-menu[open] .app-menu-content {animation:inbox-drawer .17s ease-out}
+ :root[data-desktop=true]:not([data-animations=false]) .sidebar .main-menu[open] .desktop-menu-backdrop {animation:inbox-backdrop .17s ease-out}
+ :root[data-desktop=true]:not([data-animations=false]) .sidebar .main-menu .drawer-switch svg {transition:transform .15s ease}
+ :root[data-desktop=true]:not([data-animations=false]) .sidebar .dialog-shortcuts button {transition:margin .14s ease}
+ :root[data-desktop=true]:not([data-animations=false]) .sidebar .dialog-shortcuts:is(:hover,:focus-within) button+button {margin-left:-3px}
+}
+
+:root[data-desktop=true] .sidebar .main-menu .drawer-reconnecting {
+ position:absolute;top:50px;left:62px;width:13px;height:13px;border-radius:50%;
+ border:2px solid var(--panel);background:#f9ad46;
+}
+
+:root[data-desktop=true] .app>.sidebar .chat-list .dialog-media canvas {display:none}
+:root[data-desktop=true] .app>.sidebar .chat-list .dialog-media canvas[data-ready] {
+ display:inline-block;width:16px;height:16px;vertical-align:-3px;border-radius:2px;margin-right:2px;
+}
+:root[data-desktop=true] .app>.sidebar .chat-list .dialog-media canvas[data-ready]~svg {display:none}

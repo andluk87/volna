@@ -1,14 +1,20 @@
 import {useEffect,useRef,useState} from 'react';
 import {request} from './api';
+import {isEmoji} from '../../shared/emoji-text.mjs';
+
+export function savedQuery(input,saved){
+ const query=input.trim(),match=saved&&/^тег:(\S+)(?:\s+|$)/iu.exec(query);
+ return match&&isEmoji(match[1])?{tag:match[1],query:query.slice(match[0].length)}:{tag:'',query};
+}
 
 const empty={rows:[],more:false,busy:false,error:''};
 
 // The first page and all continuations share the lifetime of a single query.
 // A late page from a different chat must never append to the current results.
-export default function useMessageSearch(token,input,{chat=null,forum=false}={}){
- const query=input.trim(),enabled=!!token&&query.length>=(chat?1:2);
+export default function useMessageSearch(token,input,{chat=null,forum=false,saved=false}={}){
+ const {tag,query}=savedQuery(input,saved&&chat&&!forum),enabled=!!token&&(!!tag||query.length>=(chat?1:2));
  const path=chat?`/chats/${chat}/${forum?'messages?forum=1&':'search?'}`:'/search/messages?';
- const url=enabled?path+'q='+encodeURIComponent(query):'';
+ const url=enabled?path+'q='+encodeURIComponent(query)+(tag?'&tag='+encodeURIComponent(tag):''):'';
  const [page,setPage]=useState(empty),next=useRef(null);
  useEffect(()=>{
   if(!url){setPage(empty);return;}
