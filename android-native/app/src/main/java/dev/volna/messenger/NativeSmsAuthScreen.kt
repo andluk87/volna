@@ -107,16 +107,16 @@ internal fun NativeSmsLogin(api: NativeApi, update: VolnaUpdate?, updateBusy: Bo
     BackHandler(enabled = onCancel != null || codeScreen || state.busy) { back() }
     val focus = remember { FocusRequester() }
     LaunchedEffect(codeScreen) { if (codeScreen) { focus.requestFocus(); keyboard?.show() } }
-    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.ime).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxSize().background(Panel).windowInsetsPadding(WindowInsets.ime).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (onCancel != null || codeScreen || state.busy) IconButton(onClick = { back() }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, if (codeScreen || state.busy) stringResource(R.string.sms_auth_change_number) else "Вернуться в аккаунт") }
         }
-        Column(Modifier.widthIn(max = 440.dp).fillMaxWidth().padding(horizontal = 28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp)) {
-            Box(Modifier.size(100.dp).background(Accent.copy(alpha = .12f), CircleShape), contentAlignment = Alignment.Center) {
-                Icon(if (codeScreen) Icons.Outlined.MarkEmailRead else Icons.Outlined.PhoneAndroid, null, Modifier.size(52.dp), tint = Accent)
+        Column(Modifier.widthIn(max = 410.dp).fillMaxWidth().padding(horizontal = 26.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp)) {
+            Box(Modifier.size(94.dp).background(avatarGradient(5L), CircleShape), contentAlignment = Alignment.Center) {
+                Icon(if (codeScreen) Icons.Outlined.MarkEmailRead else Icons.Outlined.PhoneAndroid, null, Modifier.size(51.dp), tint = androidx.compose.ui.graphics.Color.White)
             }
-            Spacer(Modifier.height(4.dp))
-            NativeText(if (codeScreen) stringResource(R.string.sms_auth_code_title) else stringResource(R.string.sms_auth_phone_title), fontSize = 25.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(1.dp))
+            NativeText(if (codeScreen) stringResource(R.string.sms_auth_code_title) else stringResource(R.string.sms_auth_phone_title), fontSize = 24.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center)
             NativeText(if (codeScreen) stringResource(R.string.sms_auth_sent_description, state.maskedPhone) else stringResource(R.string.sms_auth_phone_description), color = Muted, textAlign = TextAlign.Center, lineHeight = 22.sp)
             if (codeScreen) NativeText("Если вы уже вошли в этот аккаунт на другом устройстве, проверьте чат «Волна — коды входа».", color = Muted, fontSize = 12.sp, textAlign = TextAlign.Center)
             Spacer(Modifier.height(2.dp))
@@ -129,7 +129,7 @@ internal fun NativeSmsLogin(api: NativeApi, update: VolnaUpdate?, updateBusy: Bo
                     OutlinedTextField(state.country, { model.editCountry("+" + it.filter { c -> c in '0'..'9' }.take(3)) }, Modifier.width(90.dp), label = { NativeText(stringResource(R.string.sms_auth_dial_code)) }, singleLine = true, enabled = !state.busy, shape = RoundedCornerShape(12.dp), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone))
                     OutlinedTextField(state.phone, { model.editPhone(it.filter { c -> c in "+0123456789" }) }, Modifier.weight(1f), label = { NativeText(stringResource(R.string.sms_auth_phone_number)) }, singleLine = true, enabled = !state.busy, shape = RoundedCornerShape(12.dp), visualTransformation = remember(state.country) { SmsPhoneTransformation(state.country) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { model.send() }))
                 }
-                Button(onClick = { model.send() }, enabled = !state.busy && state.phone.isNotBlank() && state.resendSeconds == 0L, modifier = Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(12.dp)) {
+                Button(onClick = { model.send() }, enabled = !state.busy && state.phone.isNotBlank() && state.resendSeconds == 0L, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp), shape = CircleShape) {
                     if (state.busy) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                     else NativeText(if (state.resendSeconds > 0) stringResource(R.string.sms_auth_retry_seconds, state.resendSeconds) else stringResource(R.string.sms_auth_continue), fontSize = 16.sp, fontWeight = FontWeight.Medium)
                 }

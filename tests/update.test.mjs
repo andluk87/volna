@@ -10,6 +10,7 @@ test('update rebuilds and verifies the selected Volna version; aborts before res
   mkdirSync(join(root,'scripts'));mkdirSync(join(root,'bin'));
   copyFileSync(new URL('../scripts/update.sh',import.meta.url),join(root,'scripts/update.sh'));
   copyFileSync(new URL('../scripts/clean-windows-downloads.py',import.meta.url),join(root,'scripts/clean-windows-downloads.py'));
+  copyFileSync(new URL('../scripts/check-windows-space.py',import.meta.url),join(root,'scripts/check-windows-space.py'));
   copyFileSync(new URL('../scripts/calls-config.py',import.meta.url),join(root,'scripts/calls-config.py'));
   for(const f of ['compose.yaml','compose.https.yaml'])writeFileSync(join(root,f),'services: {}\n');
   copyFileSync(new URL('../compose.build-host.yaml',import.meta.url),join(root,'compose.build-host.yaml'));
@@ -33,6 +34,11 @@ elif 'ps' in args and '-q' in args:print('turn-fixture')
   const trace=join(root,'trace');
   function run(extra={}){writeFileSync(trace,'');const result=spawnSync('sh',['scripts/update.sh'],{cwd:root,env:{...process.env,PATH:join(root,'bin')+':'+process.env.PATH,TRACE:trace,...extra}});return {status:result.status,log:readFileSync(trace,'utf8')};}
   const ok=run();assert.equal(ok.status,0);assert.match(ok.log,/-f compose.yaml -f compose.https.yaml/);assert.match(ok.log,/build server web transcription/);assert.match(ok.log,/up -d --wait --wait-timeout 600 server web transcription gateway/);assert.match(ok.log,/exec -T web sh -ec/);assert.ok(ok.log.indexOf('BACKUP')<ok.log.indexOf('up -d'));
+  const low=run({WINDOWS_BUILD_MIN_FREE_MB:'2147483647',VOLNA_AUTO_PRUNE:'0'});
+  assert.equal(low.status,0);
+  assert.match(low.log,/info --format .*DockerRootDir/);
+  assert.match(low.log,/build server web transcription/);
+  assert.doesNotMatch(low.log,/prune/);
   const configured=run({TEST_CALLS:'1'});assert.equal(configured.status,0);assert.match(configured.log,/up -d --wait --wait-timeout 600 server web transcription turn gateway/,'resolved container environment, including exported values, determines TURN startup');
   for(const env of [{FAIL_BUILD:'1'},{FAIL_BACKUP:'1'}]){const fail=run(env);assert.notEqual(fail.status,0);assert.doesNotMatch(fail.log,/up -d/);}
   const failedUp=run({FAIL_UP:'1'});assert.notEqual(failedUp.status,0);assert.match(failedUp.log,/logs --no-color --tail=80 server web transcription/);

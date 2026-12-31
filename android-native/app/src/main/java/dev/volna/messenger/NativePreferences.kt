@@ -46,28 +46,30 @@ internal val LocalNativeScreenTopInset = staticCompositionLocalOf { 0.dp }
 @Composable
 internal fun NativeFullScreen(title: String, onDismiss: () -> Unit, overlayContent: Boolean = false, subtitle: String? = null, avatar: (@Composable () -> Unit)? = null, actions: (@Composable RowScope.() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        NativeDialogSystemBars()
+        NativeDialogSystemBars(NativeBarColor, Ink)
         val backdrop = remember { HazeState() }
         val density = androidx.compose.ui.platform.LocalDensity.current
-        var headerHeight by remember { mutableStateOf(64.dp) }
+        var headerHeight by remember { mutableStateOf(56.dp) }
         CompositionLocalProvider(LocalNativeBackdrop provides backdrop, LocalNativeScreenTopInset provides if (overlayContent) headerHeight else 0.dp) {
-            Surface(Modifier.fillMaxSize().background(Ink).windowInsetsPadding(WindowInsets.safeDrawing), color = Ink) {
+            Surface(Modifier.fillMaxSize().nativeWindowBackground().windowInsetsPadding(WindowInsets.safeDrawing), color = Ink) {
                 Box(Modifier.fillMaxSize()) {
                     NativeWallpaperView(LocalThemeVariant.current.wallpaper, Modifier.matchParentSize().hazeSource(backdrop))
                     Column(Modifier.fillMaxSize().padding(top = if (overlayContent) 0.dp else headerHeight).hazeSource(backdrop, zIndex = 1f, key = "home-content")) { content() }
-                    NativeGlassSurface(Modifier.align(Alignment.TopCenter).fillMaxWidth().onSizeChanged { headerHeight = with(density) { it.height.toDp() } }.padding(horizontal = 8.dp, vertical = 4.dp), radius = 28.dp, floating = true) {
-                        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = onDismiss) { Icon(Icons.Outlined.ArrowBack, "Назад", tint = TextMain) }
-                            if (subtitle == null && avatar == null && actions == null) {
-                                NativeText(title, Modifier.weight(1f).padding(end = 12.dp), color = TextMain, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                            } else {
+                    Surface(modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                        .onSizeChanged { headerHeight = with(density) { it.height.toDp() } },
+                        color = NativeBarColor, contentColor = NativeBarContent, shadowElevation = 2.dp) {
+                        val foreground = NativeBarContent
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp).heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = onDismiss) { Icon(Icons.Outlined.ArrowBack, "Назад", tint = foreground) }
                             avatar?.invoke()
-                            Column(Modifier.weight(1f).padding(start = if (avatar != null) 8.dp else 0.dp, end = 8.dp)) {
-                                NativeText(title, color = TextMain, fontSize = if (subtitle != null) 17.sp else 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                                subtitle?.let { NativeText(it, color = Muted, fontSize = 12.sp, maxLines = 1) }
+                            Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                                NativeText(title, color = foreground, fontSize = if (subtitle != null) 17.sp else 20.sp,
+                                    fontWeight = FontWeight.Medium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                subtitle?.let { NativeText(it, color = foreground.copy(alpha = .85f), fontSize = 13.sp, maxLines = 1) }
                             }
-                            actions?.invoke(this)
-                            }
+                            CompositionLocalProvider(LocalVolnaPalette provides LocalVolnaPalette.current.copy(
+                                text = foreground, muted = foreground.copy(alpha = .85f), accent = foreground
+                            )) { actions?.invoke(this@Row) }
                         }
                     }
                 }
@@ -77,12 +79,12 @@ internal fun NativeFullScreen(title: String, onDismiss: () -> Unit, overlayConte
 }
 
 @Composable
-internal fun NativeDialogSystemBars(color: androidx.compose.ui.graphics.Color = Ink) {
+internal fun NativeDialogSystemBars(color: androidx.compose.ui.graphics.Color = Ink, navigationColor: androidx.compose.ui.graphics.Color = color) {
     val window = (LocalView.current.parent as? DialogWindowProvider)?.window
     SideEffect { window?.let { target ->
         target.statusBarColor = android.graphics.Color.TRANSPARENT; target.navigationBarColor = android.graphics.Color.TRANSPARENT
         if (android.os.Build.VERSION.SDK_INT >= 29) target.isNavigationBarContrastEnforced = false
-        WindowInsetsControllerCompat(target, target.decorView).apply { isAppearanceLightStatusBars = color.luminance() > .5f; isAppearanceLightNavigationBars = color.luminance() > .5f }
+        WindowInsetsControllerCompat(target, target.decorView).apply { isAppearanceLightStatusBars = color.luminance() > .5f; isAppearanceLightNavigationBars = navigationColor.luminance() > .5f }
     } }
 }
 

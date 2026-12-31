@@ -9,7 +9,7 @@ test('Android build can configure TURN once, preserve credentials, and publish t
   const root=mkdtempSync(join(tmpdir(),'volna-publish-'));
   try{
     for(const directory of ['scripts','bin','android-native/app'])mkdirSync(join(root,directory),{recursive:true});
-    for(const name of ['build-android.sh','configure-calls.py'])copyFileSync(new URL('../scripts/'+name,import.meta.url),join(root,'scripts',name));
+    for(const name of ['build-android.sh','configure-calls.py','check-windows-space.py'])copyFileSync(new URL('../scripts/'+name,import.meta.url),join(root,'scripts',name));
     copyFileSync(new URL('../android-native/app/build.gradle.kts',import.meta.url),join(root,'android-native/app/build.gradle.kts'));
     const secret='ab'.repeat(32),telegram='telegram-secret-fixture';
     writeFileSync(join(root,'.env'),`CHAT_DOMAIN=volna.example.com\nTURN_EXTERNAL_IP=8.8.8.8\nTURN_SECRET=${secret}\nTELEGRAM_CLIENT_SECRET=${telegram}\nANDROID_BUILD_OFFLINE=auto\n`);
@@ -33,7 +33,7 @@ if 'run' in sys.argv and 'android-builder' in sys.argv:
     const env={...process.env,PATH:join(root,'bin')+':'+process.env.PATH,TRACE:trace};
     const run=spawnSync('sh',['scripts/build-android.sh','--enable-calls'],{cwd:root,encoding:'utf8',env});assert.equal(run.status,0,run.stderr);
     const config=readFileSync(join(root,'.env'),'utf8');assert.match(config,/TURN_HOST=volna.example.com/);assert.ok(config.includes('TURN_SECRET='+secret));assert.ok(config.includes('TELEGRAM_CLIENT_SECRET='+telegram));assert.match(config,/ANDROID_BUILD_OFFLINE=auto/);assert.match(config,/ANDROID_SMS_APP_HASHES=AbCdEfGhIjK/);assert.equal((run.stdout+run.stderr).includes(secret),false);
-    const log=readFileSync(trace,'utf8');assert.equal((log.match(/run --build --rm android-builder/g)||[]).length,1);assert.equal((log.match(/UPDATE/g)||[]).length,1);
+    const log=readFileSync(trace,'utf8');assert.match(log,/info --format .*DockerRootDir/);assert.equal((log.match(/run --build --rm android-builder/g)||[]).length,1);assert.equal((log.match(/UPDATE/g)||[]).length,1);
     const publishedBefore=readFileSync(join(root,'client/public/download/volna-android.apk'));
     const feedBefore=readFileSync(join(root,'client/public/download/volna-android-version.json'),'utf8');
     writeFileSync(trace,'');

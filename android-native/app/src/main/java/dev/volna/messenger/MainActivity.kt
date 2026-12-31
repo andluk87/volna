@@ -847,7 +847,8 @@ private fun VolnaNativeApp(authReturnUrl: String?, openChatId: Long?, openMessag
         catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (problem: Exception) { error = problem.message ?: "Поиск недоступен" }
     }
 
-    VolnaTheme(appearance) {
+    val withToolbar = token.isNotBlank() && me?.profileSetupRequired != true
+    VolnaTheme(appearance, withToolbar = withToolbar) {
       NativeSpoilerScope(token, selectedChat?.id) {
         val mediaSpoilers = rememberNativeSpoilers(token)
         var editAlbum by remember(token, selectedChat?.id) { mutableStateOf<VolnaMessage?>(null) }
@@ -867,7 +868,7 @@ private fun VolnaNativeApp(authReturnUrl: String?, openChatId: Long?, openMessag
             }
         }
 
-            Surface(Modifier.fillMaxSize().background(Ink).windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout)), color = Ink) {
+            Surface(Modifier.fillMaxSize().nativeWindowBackground(withToolbar).windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout)), color = Ink) {
             Column(Modifier.fillMaxSize()) {
             if (voicePlayback.isMusic) NativeMusicBar(voicePlayback)
             else NativeVoiceBar(voicePlayback, token, selectedChat?.id, messages.toList()) { id -> focusMessageId = id }
@@ -981,7 +982,7 @@ private fun VolnaNativeApp(authReturnUrl: String?, openChatId: Long?, openMessag
                 ) }
                 else -> {
                     val individual = remember(selectedChat!!.id, themeRevision, appearanceAccount) { themeStore.chat(selectedChat!!.id) }
-                    VolnaTheme(if (individual == null) appearance else appearance.copy(design = individual, radius = individual.radius)) {
+                    VolnaTheme(if (individual == null) appearance else appearance.copy(design = individual, radius = individual.radius), updateSystemBars = false) {
                     ChatRoomScreen(
                     user = me, chat = selectedChat!!, messages = messages.toList(), busy = busy,
                     pendingContent = {
@@ -1359,8 +1360,8 @@ internal fun PersonRow(person: VolnaUser, token: String, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Avatar(person.name, person.id, person.avatarUrl, token)
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
-            NativeText(person.name, color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-            NativeText("@${person.username}", color = Muted, fontSize = 12.sp)
+            NativeText(person.name, color = TextMain, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            NativeText("@${person.username}", color = Muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Icon(Icons.Outlined.ArrowForward, null, tint = Accent, modifier = Modifier.size(18.dp))
     }
@@ -1368,9 +1369,12 @@ internal fun PersonRow(person: VolnaUser, token: String, onClick: () -> Unit) {
 
 @Composable
 internal fun Avatar(name: String, seed: Long, url: String? = null, token: String = "", size: androidx.compose.ui.unit.Dp = 48.dp) {
-    val colors = listOf(Color(0xFF5379B8), Color(0xFFD58254), Color(0xFF8870C7), Color(0xFF35927E), Color(0xFFC47199))
-    Box(Modifier.size(size).clip(CircleShape).background(colors[(kotlin.math.abs(seed) % colors.size).toInt()]), contentAlignment = Alignment.Center) {
-        NativeText(name.trim().firstOrNull()?.uppercase() ?: "В", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+    val fill = remember(seed) { avatarGradient(seed) }
+    val initials = remember(name) { nativeInitials(name) }
+    Box(Modifier.size(size).clip(CircleShape).background(fill), contentAlignment = Alignment.Center) {
+        val textSize = (size.value * .37f).coerceIn(9f, 38f)
+        NativeText(initials, color = Color.White, fontSize = textSize.sp, lineHeight = (textSize * 1.15f).sp,
+            maxLines = 1, letterSpacing = 0.sp, fontWeight = FontWeight.Medium)
         if (!url.isNullOrBlank()) AsyncImage(imageRequest(androidx.compose.ui.platform.LocalContext.current, url, token), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
     }
 }

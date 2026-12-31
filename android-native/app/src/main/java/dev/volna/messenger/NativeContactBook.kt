@@ -18,6 +18,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -193,7 +194,7 @@ internal fun NativeAccountContactsScreen(account: Long, token: String, api: Nati
     val visible = active.filter { needle.isBlank() || (it.optString("display_name") + " " + it.optJSONArray("phone_numbers") + " " + it.optJSONObject("user")?.optString("username")).lowercase().contains(needle) }
     fun title(row: JSONObject) = row.optString("custom_name").ifBlank { row.optString("phonebook_name") }.ifBlank { row.optJSONObject("user")?.optString("name").orEmpty() }.ifBlank { row.optJSONArray("phone_numbers")?.optString(0).orEmpty() }
     fun call(person: VolnaUser, video: Boolean) { scope.launch { try { val id = withContext(Dispatchers.IO) { api.startChat(token, person.id) }; val chat = VolnaChat(id, person.name, person.username, "", "", 0, false, person.id); if (video) onVideo(chat) else onCall(chat) } catch (problem: Exception) { error = problem.message.orEmpty() } } }
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().background(Panel)) {
     Column(Modifier.fillMaxSize()) {
         NativeSearchField(query, { query = it }, "Поиск контактов", compact = true)
         TextButton(onClick={try{context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,"Присоединяйся к VLN: ${BuildConfig.API_BASE_URL}/download/volna-android.apk"),"Пригласить друзей"))}catch(problem:Exception){error=problem.message.orEmpty()}},modifier=Modifier.fillMaxWidth()){Icon(Icons.Outlined.PersonAdd,null);NativeText("Пригласить друзей",Modifier.weight(1f).padding(start=12.dp))}
@@ -210,20 +211,23 @@ internal fun NativeAccountContactsScreen(account: Long, token: String, api: Nati
         }
         if (error.isNotBlank()) NativeConnectionNotice(error) { load(true) }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = bottomInset+20.dp)) {
-            for ((registered, label) in listOf(true to "Пользователи VLN", false to "Пригласить в VLN")) {
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = bottomInset + 84.dp)) {
+            for ((registered, label) in listOf(true to "Контакты в Волне", false to "Пригласить в Волну")) {
             val section = visible.filter { (it.optJSONObject("user") != null) == registered }.sortedWith(
                 if (sortByName) compareBy { title(it).lowercase(Locale.ROOT) }
                 else compareByDescending<JSONObject> { it.optJSONObject("user")?.optBoolean("online") == true }.thenByDescending { it.optJSONObject("user")?.optLong("last_seen") ?: 0L }.thenBy { title(it).lowercase(Locale.ROOT) })
-            if (section.isNotEmpty()) item { NativeText(label, Modifier.padding(12.dp), color = Muted) }
+            if (section.isNotEmpty()) item {
+                NativeText(label, Modifier.fillMaxWidth().background(Input).padding(horizontal = 16.dp, vertical = 7.dp),
+                    color = Muted, fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium)
+            }
             items(section, key = { it.getString("contact_id") }) { row ->
                 val person = row.optJSONObject("user")?.let(api::contactUser)
                 var actions by remember(row.getString("contact_id")) { mutableStateOf(false) }
-                Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).clickable { if (person != null) onPerson(person) else actions = true }.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.clickable { if (person != null) onProfile(person.id) }) { Avatar(title(row), person?.id ?: row.getString("contact_id").hashCode().toLong(), person?.avatarUrl, token, size = 42.dp) }
+                Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable { if (person != null) onPerson(person) else actions = true }.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.clickable { if (person != null) onProfile(person.id) }) { Avatar(title(row), person?.id ?: row.getString("contact_id").hashCode().toLong(), person?.avatarUrl, token, size = 48.dp) }
                     Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                        NativeText(title(row), color = TextMain, fontSize = 15.sp, lineHeight = 20.sp, letterSpacing = 0.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        NativeText(if (person == null) "Пригласить в VLN" else if (person.online) "в сети" else if (person.lastSeen > 0) "был(а) " + java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(person.lastSeen)) else "Статус недоступен", color = if (person?.online == true) Accent else Muted, fontSize = 12.sp, lineHeight = 16.sp)
+                        NativeText(title(row), color = TextMain, fontSize = 16.sp, lineHeight = 22.sp, letterSpacing = 0.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        NativeText(if (person == null) "Пригласить в Волну" else if (person.online) "в сети" else if (person.lastSeen > 0) "был(а) " + java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(person.lastSeen)) else "Статус недоступен", color = if (person?.online == true) Accent else Muted, fontSize = 14.sp, lineHeight = 19.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Box {
                         IconButton(onClick = { actions = true }) { Icon(Icons.Outlined.MoreVert, "Действия контакта ${title(row)}", tint = Muted, modifier = Modifier.size(20.dp)) }
@@ -244,7 +248,7 @@ internal fun NativeAccountContactsScreen(account: Long, token: String, api: Nati
             if (visible.isEmpty() && found.isEmpty()) item { NativeEmptyState(Icons.Outlined.Contacts, "Контактов пока нет", "Включите синхронизацию или добавьте номер вручную") }
         }
     }
-    FloatingActionButton(onClick={name="";number="";manual=true},shape=androidx.compose.foundation.shape.CircleShape,containerColor=Accent,contentColor=AccentText,modifier=Modifier.align(androidx.compose.ui.Alignment.BottomEnd).padding(end=16.dp,bottom=bottomInset+16.dp)){Icon(Icons.Outlined.PersonAdd,"Добавить контакт")}
+    FloatingActionButton(onClick={name="";number="";manual=true},shape=androidx.compose.foundation.shape.CircleShape,containerColor=NativeActionColor,contentColor=NativeActionContent,modifier=Modifier.align(androidx.compose.ui.Alignment.BottomEnd).padding(end=16.dp,bottom=bottomInset+16.dp)){Icon(Icons.Outlined.PersonAdd,"Добавить контакт")}
     }
     if (config) ModalBottomSheet(onDismissRequest = { config = false }, containerColor = Panel) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {

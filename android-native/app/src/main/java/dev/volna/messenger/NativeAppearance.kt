@@ -18,6 +18,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -101,6 +103,40 @@ internal val AccentText: Color @Composable get() {
     val light = Color.White; val dark = Color(0xFF0E1720); val luminosity = Accent.luminance()
     return if ((luminosity + 0.05f) / (dark.luminance() + 0.05f) >= (light.luminance() + 0.05f) / (luminosity + 0.05f)) dark else light
 }
+// Use a single continuous surface for the toolbar, status bar, stories and folders.
+internal fun nativeBarColor(palette: VolnaPalette, appearance: NativeAppearance): Color {
+    if (palette.panel.luminance() < .5f) return palette.panel
+    if (appearance.design != null && appearance.design.id !in setOf("classic", "current", "dark")) return palette.panel
+    return Color(0xFF48779E)
+}
+
+internal val NativeBarColor: Color @Composable get() = nativeBarColor(LocalVolnaPalette.current, LocalNativeAppearance.current)
+internal val NativeBarContent: Color @Composable get() = nativeReadableText(listOf(NativeBarColor))
+
+@Composable
+internal fun Modifier.nativeWindowBackground(withToolbar: Boolean = true): Modifier {
+    val inset = WindowInsets.statusBars
+    val bar = if (withToolbar) NativeBarColor else Ink
+    val canvasColor = Ink
+    return background(canvasColor).drawBehind {
+        val top = inset.getTop(this).toFloat()
+        if (top > 0) drawRect(bar, size = Size(size.width, top))
+    }
+}
+
+// Large action glyphs use white on blue with at least 3:1 contrast.
+// For a custom accent, derive an accessible foreground instead.
+internal val NativeActionColor: Color @Composable get() {
+    val style = LocalNativeAppearance.current
+    return if (style.design == null && style.accent == 0xFF53A9E8L)
+        if (Panel.luminance() < .5f) Color(0xFF348BCA) else Color(0xFF2387C9)
+    else Accent
+}
+internal val NativeActionContent: Color @Composable get() {
+    val fill = NativeActionColor
+    return if (nativeContrast(Color.White, fill) >= 3f) Color.White else nativeReadableText(listOf(fill))
+}
+
 internal val Outgoing: Color @Composable get() = LocalVolnaPalette.current.outgoing
 internal val Incoming: Color @Composable get() = LocalVolnaPalette.current.incoming
 internal val ChatBackground: Color @Composable get() = when (LocalNativeAppearance.current.background) {
@@ -111,7 +147,7 @@ internal val ChatBackground: Color @Composable get() = when (LocalNativeAppearan
 }
 
 @Composable
-fun VolnaTheme(appearance: NativeAppearance, updateSystemBars: Boolean = true, content: @Composable () -> Unit) {
+fun VolnaTheme(appearance: NativeAppearance, updateSystemBars: Boolean = true, withToolbar: Boolean = false, content: @Composable () -> Unit) {
     var time by remember { mutableStateOf(java.time.LocalTime.now()) }
     LaunchedEffect(appearance.theme) { if (appearance.theme == "schedule") while (true) { time = java.time.LocalTime.now(); kotlinx.coroutines.delay(30000) } }
     val dark = appearance.theme == "dark" || appearance.theme == "system" && isSystemInDarkTheme() || appearance.theme == "schedule" && nativeNightAt(time.hour * 60 + time.minute, appearance.nightStart, appearance.nightEnd)
@@ -119,11 +155,20 @@ fun VolnaTheme(appearance: NativeAppearance, updateSystemBars: Boolean = true, c
     val systemMotion = nativeSystemMotionEnabled()
     val accent = Color((variant?.accent ?: appearance.accent).toInt())
     val outgoingAccent = if (appearance.outgoing == 0L) accent else Color(appearance.outgoing.toInt())
-    val defaultPalette = if (dark) VolnaPalette(Color(0xFF17212B), Color(0xFF202B36), Color(0xFF202B36), Color(0xFF293744),
-        Color(0xFFFFFFFF), Color(0xFF8D9BA8), accent, if (appearance.outgoing == 0L) Color(0xFF3C6087) else lerp(Color(0xFF1E2B39), outgoingAccent, 0.28f), Color(0xFF1E2B39))
-    else VolnaPalette(Color(0xFFF0F4F8), Color.White, Color(0xFFE7EDF3), Color(0xFFDCE8F0), Color(0xFF17212B),
-        Color(0xFF536A7C), lerp(accent, Color(0xFF153F62), 0.25f), lerp(Color.White, outgoingAccent, 0.23f), Color.White)
-    val rawTarget = if (variant == null) defaultPalette else VolnaPalette(Color(variant.wallpaper.colors.first().toInt()), Color(variant.surface.toInt()), Color(variant.secondarySurface.toInt()),
+    val defaultPalette = if (dark) VolnaPalette(
+        Color(0xFF17212B), Color(0xFF212D3B), Color(0xFF273748), Color(0xFF30465C),
+        Color.White, Color(0xFF98A9B9), accent,
+        if (appearance.outgoing == 0L) Color(0xFF2B5278) else lerp(Color(0xFF1E2B39), outgoingAccent, .28f),
+        Color(0xFF202F40)
+    ) else VolnaPalette(
+        Color(0xFFF0F1F3), Color.White, Color(0xFFF1F3F5), Color(0xFFE6EFF6),
+        Color(0xFF181D21), Color(0xFF687680),
+        if (appearance.accent == 0xFF53A9E8L) Color(0xFF2789CA) else accent,
+        if (appearance.outgoing == 0L) Color(0xFFE1FFC7) else lerp(Color.White, outgoingAccent, .23f),
+        Color.White
+    )
+    val rawTarget = if (variant == null) defaultPalette else VolnaPalette(
+        if (variant.wallpaper.pattern == "sketches") defaultPalette.ink else Color(variant.wallpaper.colors.first().toInt()), Color(variant.surface.toInt()), Color(variant.secondarySurface.toInt()),
         lerp(Color(variant.surface.toInt()), accent, .12f), nativeReadableText(listOf(Color(variant.surface.toInt()))),
         nativeReadableText(listOf(Color(variant.surface.toInt()))).copy(alpha = .68f), accent, Color(variant.outgoing.first().toInt()), Color(variant.incoming.toInt()))
     val target = rawTarget.copy(accent = nativeReadableAccent(rawTarget.accent, rawTarget.panel))
@@ -148,10 +193,11 @@ fun VolnaTheme(appearance: NativeAppearance, updateSystemBars: Boolean = true, c
     SideEffect { if (updateSystemBars) activity?.window?.let { window ->
         window.statusBarColor = android.graphics.Color.TRANSPARENT; window.navigationBarColor = android.graphics.Color.TRANSPARENT
         if (android.os.Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
-        WindowInsetsControllerCompat(window, window.decorView).apply { isAppearanceLightStatusBars = palette.ink.luminance() > .5f; isAppearanceLightNavigationBars = palette.ink.luminance() > .5f }
+        WindowInsetsControllerCompat(window, window.decorView).apply { isAppearanceLightStatusBars = (if (withToolbar) nativeBarColor(palette, appearance) else palette.ink).luminance() > .5f; isAppearanceLightNavigationBars = palette.ink.luminance() > .5f }
     } }
+    val baseTheme = remember { NativeTheme(id = "classic") }
     CompositionLocalProvider(LocalNativeAppearance provides appearance, LocalVolnaPalette provides palette,
-        LocalMotionEnabled provides motion, LocalThemeVariant provides (variant ?: if (dark) NativeTheme().dark else NativeTheme().light),
+        LocalMotionEnabled provides motion, LocalThemeVariant provides (variant ?: if (dark) baseTheme.dark else baseTheme.light),
         LocalNativeBaseDensity provides density,
         LocalDensity provides Density(density.density * appearance.uiScale, density.fontScale * appearance.textScale)) {
         MaterialTheme(colorScheme = scheme, typography = typography, content = content)

@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -78,16 +79,42 @@ internal fun NativeFolderTabs(
     val scroll = rememberScrollState()
     val density = LocalDensity.current
     val style = LocalNativeAppearance.current.foldersStyle
-    val colors = nativePillColors(style)
+    // The standard tabs continue the top bar. Explicit shape or colour
+    // customisations still use the editable segmented control.
+    val underline = style.radius == NativeNavigationStyle.Folders.radius &&
+        style.surface == 0L && style.selected == 0L && style.text == 0L && style.selectedText == 0L
+    val colors = if (underline) NativePillColors(NativeBarColor, NativeBarContent, NativeBarContent,
+        NativeBarContent.copy(alpha = .80f)) else nativePillColors(style)
     var widths by remember { mutableStateOf(emptyList<Int>()) }
-    val motion=LocalMotionEnabled.current
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = style.sideInset.dp, vertical = 3.dp).clip(RoundedCornerShape(style.radius.dp)).background(colors.surface).padding(3.dp)) {
+    val motion = LocalMotionEnabled.current
+    val surface = if (underline) Modifier.fillMaxWidth().background(colors.surface).padding(horizontal = style.sideInset.dp)
+        else Modifier.fillMaxWidth().padding(horizontal = style.sideInset.dp, vertical = 3.dp)
+            .clip(RoundedCornerShape(style.radius.dp)).background(colors.surface).padding(3.dp)
+    BoxWithConstraints(surface.clipToBounds()) {
         val viewportWidth = with(density) { maxWidth.roundToPx() }
-        val selectedIndex=tabs.indexOfFirst { nativeFolderKey(it)==selected }
-        LaunchedEffect(selectedIndex,widths,viewportWidth) { if(widths.size==tabs.size&&selectedIndex in widths.indices){val offset=(widths.take(selectedIndex).sum()+widths[selectedIndex]/2-viewportWidth/2).coerceIn(0,(widths.sum()-viewportWidth).coerceAtLeast(0));if(motion)scroll.animateScrollTo(offset)else scroll.scrollTo(offset)} }
+        val selectedIndex = tabs.indexOfFirst { nativeFolderKey(it) == selected }
+        LaunchedEffect(selectedIndex, widths, viewportWidth) {
+            if (widths.size == tabs.size && selectedIndex in widths.indices) {
+                val offset = (widths.take(selectedIndex).sum() + widths[selectedIndex] / 2 - viewportWidth / 2)
+                    .coerceIn(0, (widths.sum() - viewportWidth).coerceAtLeast(0))
+                if (motion) scroll.animateScrollTo(offset) else scroll.scrollTo(offset)
+            }
+        }
         Canvas(Modifier.matchParentSize()) {
-            if(widths.isNotEmpty()&&(pagePosition!=null||selectedIndex>=0)) { val position=(pagePosition?.invoke()?:selectedIndex.toFloat()).coerceIn(0f,(widths.size-1).toFloat());val index=position.toInt();val fraction=position-index;val x=widths.take(index).sum()+widths[index]*fraction-scroll.value;val width=widths[index]+((widths.getOrNull(index+1)?:widths[index])-widths[index])*fraction
-                drawRoundRect(colors.selected,Offset(x,0f),Size(width.toFloat(),size.height),CornerRadius(style.radius.dp.toPx()))
+            if (widths.isNotEmpty() && (pagePosition != null || selectedIndex >= 0)) {
+                val position = (pagePosition?.invoke() ?: selectedIndex.toFloat()).coerceIn(0f, widths.lastIndex.toFloat())
+                val index = position.toInt()
+                val fraction = position - index
+                val start = widths.take(index).sum() + widths[index] * fraction - scroll.value
+                val width = widths[index] + ((widths.getOrNull(index + 1) ?: widths[index]) - widths[index]) * fraction
+                val x = if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl) size.width - start - width else start
+                if (underline) {
+                    val line = minOf(width * .70f, 112.dp.toPx())
+                    drawRoundRect(colors.selected, Offset(x + (width - line) / 2, size.height - 3.dp.toPx()),
+                        Size(line, 6.dp.toPx()), CornerRadius(3.dp.toPx()))
+                } else {
+                    drawRoundRect(colors.selected, Offset(x, 0f), Size(width, size.height), CornerRadius(style.radius.dp.toPx()))
+                }
             }
         }
         Layout(
@@ -98,8 +125,9 @@ internal fun NativeFolderTabs(
                     val active = selected == folderKey || folder.rule == "all" && selected == "all"
                     val unread = chats.count { (it.unread > 0 || it.manualUnread) && (if (folder.rule == "all") nativeUnassignedChat(it, tabs) && nativeChatFilter(it, "all") else nativeFolderMatches(folder, it)) }
                     Row(
-                        Modifier.heightIn(min = style.height.dp).widthIn(min = 48.dp).clip(RoundedCornerShape(style.radius.dp))
-                            .background(if(pagePosition==null&&active) colors.selected else Color.Transparent)
+                        Modifier.heightIn(min = if (underline && style.height == NativeNavigationStyle.Folders.height) 48.dp else style.height.dp)
+                            .widthIn(min = 48.dp).clip(RoundedCornerShape(if (underline) 4.dp else style.radius.dp))
+                            .background(if (!underline && pagePosition == null && active) colors.selected else Color.Transparent)
                             .semantics { contentDescription = folder.name }.selectable(selected = active, role = Role.Tab, onClick = { onSelect(folderKey) })
                             .padding(horizontal = 10.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -109,12 +137,18 @@ internal fun NativeFolderTabs(
                             (if (style.icons) folder.icon else "") + (if (style.labels) folder.name else if (folder.icon.isBlank()) "▤" else ""),
                             modifier = Modifier.weight(1f, fill = false),
                             color = if (active) colors.selectedText else colors.text,
-                            fontSize = style.textSize.sp, fontWeight = FontWeight.Medium,
+                            fontSize = style.textSize.sp, fontWeight = if (underline) FontWeight.SemiBold else FontWeight.Medium,
+                            letterSpacing = 0.sp,
                             maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis
                         )
                         if (style.badges) NativeUnreadBadge(
                             unread, Modifier.padding(start = 5.dp),
-                            containerColor = if (active) Accent else Muted, contentColor = Panel,
+                            containerColor = if (underline) {
+                                if (active) colors.selectedText else colors.selectedText.copy(alpha = .24f)
+                            } else if (active) Accent else Muted,
+                            contentColor = if (underline) {
+                                if (active) colors.surface else colors.selectedText
+                            } else if (active) AccentText else Panel,
                             countDescription = "Непрочитанных чатов"
                         )
                     }
@@ -167,13 +201,14 @@ internal fun NativeUnreadBadge(
 internal fun NativeNavigationIconBadge(count: Int, content: @Composable () -> Unit) {
     Layout(content = {
         Box(contentAlignment = Alignment.Center) { content() }
-        Box { NativeUnreadBadge(count, contentColor = Panel, fontSize = 10.sp, countDescription = "Непрочитанных чатов") }
+        Box { NativeUnreadBadge(count, containerColor = Color(0xFFE44855), contentColor = Color.White, fontSize = 10.sp, countDescription = "Непрочитанных чатов") }
     }) { measurables, constraints ->
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
         val icon = measurables[0].measure(loose)
         val badge = measurables[1].measure(loose)
         val iconTop = (badge.height / 2 - 7.dp.roundToPx()).coerceAtLeast(0)
-        val width = constraints.constrainWidth(icon.width + badge.width)
+        val side = (badge.width - 4.dp.roundToPx()).coerceAtLeast(0)
+        val width = constraints.constrainWidth(icon.width + 2 * side)
         val height = constraints.constrainHeight(maxOf(icon.height + iconTop, badge.height))
         layout(width, height) {
             // Symmetric reserved space keeps the icon centred over its label.

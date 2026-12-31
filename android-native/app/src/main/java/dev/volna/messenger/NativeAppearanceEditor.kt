@@ -40,8 +40,11 @@ internal fun NativeAppearanceEditor(value: NativeAppearance, onChange: (NativeAp
     account: Long, chat: Long?, onResetChat: (() -> Unit)?, cloudError: String = "") {
     val context = LocalContext.current; val scope = rememberCoroutineScope(); val store = remember(account) { NativeThemeStore(context, account) }
     val design = value.design ?: remember(value.accent, value.outgoing, value.radius, value.background) {
-        val default = NativeTheme(id = "current", name = "Моя тема", radius = value.radius.coerceIn(6, 24))
-        default.copy(light = default.light.copy(accent = value.accent, outgoing = listOf(if (value.outgoing == 0L) 0xFFD4E9F8 else value.outgoing)), dark = default.dark.copy(accent = value.accent, outgoing = listOf(if (value.outgoing == 0L) 0xFF2B5278 else value.outgoing)))
+        val default = NativeTheme.classic().copy(id = "current", name = "Моя тема", radius = value.radius.coerceIn(6, 24))
+        fun configured(original: NativeThemeVariant) = original.copy(
+            accent = if (value.accent == 0xFF53A9E8L) original.accent else value.accent,
+            outgoing = if (value.outgoing == 0L) original.outgoing else listOf(value.outgoing))
+        default.copy(light = configured(default.light), dark = configured(default.dark))
     }
     var night by remember { mutableStateOf(false) }
     val variant = if (night) design.dark else design.light
@@ -96,7 +99,12 @@ internal fun NativeAppearanceEditor(value: NativeAppearance, onChange: (NativeAp
             } }
             NativeSettingsCard { Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 AppearanceChoices("Фон чата", listOf("solid" to "Цвет", "gradient" to "Градиент", "image" to "Фото", "pattern" to "Узор"), variant.wallpaper.type) { type ->
-                    if (type == "image") imagePicker.launch(arrayOf("image/*")) else wallpaper(variant.wallpaper.copy(type = type, colors = if (type == "gradient" && variant.wallpaper.colors.size == 1) variant.wallpaper.colors + if (night) 0xFF313058 else 0xFFE2DFF3 else variant.wallpaper.colors, pattern = if (type == "pattern" && variant.wallpaper.pattern == "none") "dots" else variant.wallpaper.pattern))
+                    when (type) {
+                        "image" -> imagePicker.launch(arrayOf("image/*"))
+                        "solid" -> wallpaper(variant.wallpaper.copy(type = type, colors = variant.wallpaper.colors.take(1), pattern = "none", animated = false))
+                        "gradient" -> wallpaper(variant.wallpaper.copy(type = type, pattern = "none", colors = if (variant.wallpaper.colors.size == 1) variant.wallpaper.colors + if (night) 0xFF313058 else 0xFFE2DFF3 else variant.wallpaper.colors))
+                        "pattern" -> wallpaper(variant.wallpaper.copy(type = type, pattern = if (variant.wallpaper.pattern == "none") "sketches" else variant.wallpaper.pattern))
+                    }
                 }
                 if (variant.wallpaper.type == "image") {
                     TextButton(onClick = { imagePicker.launch(arrayOf("image/*")) }) { NativeText("Выбрать другое изображение") }
@@ -110,7 +118,7 @@ internal fun NativeAppearanceEditor(value: NativeAppearance, onChange: (NativeAp
                     NativeGradientEditor(variant.wallpaper.colors, max = if (variant.wallpaper.type == "solid") 1 else 4) { wallpaper(variant.wallpaper.copy(colors = it)) }
                     Row(verticalAlignment = Alignment.CenterVertically) { NativeText("Анимированный фон", Modifier.weight(1f)); Switch(variant.wallpaper.animated, { wallpaper(variant.wallpaper.copy(animated = it)) }, enabled = variant.wallpaper.colors.size > 1) }
                 }
-                AppearanceChoices("Паттерн", listOf("none" to "Нет", "dots" to "Точки", "waves" to "VLN", "grid" to "Сетка", "orbits" to "Орбиты"), variant.wallpaper.pattern) { wallpaper(variant.wallpaper.copy(pattern = it)) }
+                AppearanceChoices("Узор", listOf("none" to "Нет", "sketches" to "Эскиз", "dots" to "Точки", "waves" to "Волны", "grid" to "Сетка", "orbits" to "Орбиты"), variant.wallpaper.pattern) { wallpaper(variant.wallpaper.copy(pattern = it)) }
                 if (variant.wallpaper.pattern != "none") { NativeText("Интенсивность узора · ${(variant.wallpaper.patternOpacity * 100).toInt()}%", color = Muted); Slider(variant.wallpaper.patternOpacity, { wallpaper(variant.wallpaper.copy(patternOpacity = it)) }); TextButton(onClick = { colorTarget = "pattern" }) { NativeText("Цвет узора") }; TextButton(onClick = { wallpaper(variant.wallpaper.copy(patternColor = 0L)) }) { NativeText("Автоматический цвет") } }
             } }
             if (chat == null) {
@@ -146,7 +154,7 @@ internal fun NativeAppearanceEditor(value: NativeAppearance, onChange: (NativeAp
     if (naming) AlertDialog(onDismissRequest = { naming = false }, title = { NativeText("Название темы") }, text = { NativeOutlinedTextField(name, { name = it.take(64) }, singleLine = true) }, confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = { val theme = design.copy(id = UUID.randomUUID().toString(), name = name.trim()); store.save(theme); themes = store.themes(); apply(theme); naming = false }) { NativeText("Сохранить") } }, dismissButton = { TextButton(onClick = { naming = false }) { NativeText("Отмена") } })
     importing?.let { candidate -> AlertDialog(onDismissRequest = { importing = null }, title = { NativeText(candidate.name) }, text = { NativeThemePreview(value.copy(design = candidate, radius = candidate.radius, theme = if (night) "dark" else "light")) }, confirmButton = { TextButton(onClick = { store.save(candidate); themes = store.themes(); apply(candidate); importing = null }) { NativeText("Применить") } }, dismissButton = { TextButton(onClick = { importing = null }) { NativeText("Отмена") } }) }
     crop?.let { uri -> NativeImageCropEditor(uri, "Фотография фона", { crop = null }, aspect = androidx.compose.ui.platform.LocalConfiguration.current.let { it.screenWidthDp.toFloat() / it.screenHeightDp.coerceAtLeast(1) }) { source -> scope.launch {
-        try { val name = withContext(Dispatchers.IO) { val image = android.graphics.BitmapFactory.decodeFile(source.absolutePath) ?: throw IllegalStateException("Изображение недоступно"); val file = File(context.filesDir, "theme-wallpapers").apply { mkdirs() }.let { File(it, UUID.randomUUID().toString() + ".jpg") }; file.outputStream().use { image.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }; image.recycle(); source.delete(); file.name }; wallpaper(variant.wallpaper.copy(type = "image", image = name)); crop = null }
+        try { val name = withContext(Dispatchers.IO) { val image = android.graphics.BitmapFactory.decodeFile(source.absolutePath) ?: throw IllegalStateException("Изображение недоступно"); val file = File(context.filesDir, "theme-wallpapers").apply { mkdirs() }.let { File(it, UUID.randomUUID().toString() + ".jpg") }; file.outputStream().use { image.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }; image.recycle(); source.delete(); file.name }; wallpaper(variant.wallpaper.copy(type = "image", image = name, pattern = "none")); crop = null }
         catch (cancelled: CancellationException) { throw cancelled } catch (problem: Exception) { status = problem.message ?: "Не удалось сохранить фон"; crop = null }
     } } }
 }

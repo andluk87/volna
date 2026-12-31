@@ -68,7 +68,7 @@ sha512: ${sha('exe','sha512','base64')}
  assert.notEqual(run('sh',['scripts/check-downloads.sh','unknown']).status,0);
 });
 
-function installerFixture(t){
+function installerFixture(t,spaceCheck=''){
  const {cwd,file,run}=fixture(t);
  for(const path of ['scripts/install-source.py','scripts/package-update.py'])file(path,readFileSync(resolve(root,path)));
  const release='{"version":"0.12.113"}',old='{"version":"0.12.112"}';
@@ -81,7 +81,7 @@ function installerFixture(t){
  file('scripts/backup.sh','echo backup >> order\n');
  file('scripts/build-windows.sh','echo "windows:$VOLNA_BUILD_NETWORK" >> order\n');
  file('scripts/build-clients.sh','echo "both:$VOLNA_BUILD_NETWORK" >> order\n');
- file('scripts/check-windows-space.py','');
+ file('scripts/check-windows-space.py',spaceCheck);
  assert.equal(run('git',['init','-q']).status,0);
  assert.equal(run('git',['add','.']).status,0);
  const pack=()=>run('python3',['scripts/package-update.py','bundle.run']);
@@ -136,6 +136,35 @@ test('--all checks the old Android signing key before any side effects and runs 
  assert.equal(read('order'),'backup\nboth:host\n');
  assert.equal(read(key),'original');
  assert.equal(read('.env'),settings);
+});
+
+test('--all runs the bundled disk check against a previous installation before replacing anything',t=>{
+ const script='scripts/check-windows-space.py';
+ const {cwd,file,read,old,untouched}=installerFixture(t,readFileSync(resolve(root,script)));
+ file('artifacts/android-home/debug.keystore','original');
+ file(script,'raise SystemExit("obsolete disk check")\n');
+ file('bin/docker',`#!/bin/sh
+echo "$*" >> build-space-log
+case "$1" in
+ info) pwd ;;
+ context) echo unix:///var/run/docker.sock ;;
+ builder) test "$*" = "builder prune -af" ;;
+ *) exit 99 ;;
+esac
+`,0o755);
+ const result=spawnSync('sh',['bundle.run','--all'],{cwd,encoding:'utf8',env:{
+  PATH:join(cwd,'bin')+':'+process.env.PATH,HOME:cwd,LC_ALL:'C.UTF-8',WINDOWS_BUILD_MIN_FREE_MB:'2147483647'
+ }});
+ assert.equal(result.status,1,result.stderr);
+ assert.match(result.stderr,/Недостаточно места/);
+ assert.doesNotMatch(result.stderr,/Traceback|obsolete/);
+ assert.deepEqual(read('build-space-log').trim().split('\n'),[
+  'info --format {{.DockerRootDir}}','context inspect --format {{.Endpoints.docker.Host}}','builder prune -af'
+ ]);
+ assert.equal(read('artifacts/android-home/debug.keystore'),'original');
+ assert.equal(read('package.json'),old);
+ assert.equal(read(script),'raise SystemExit("obsolete disk check")\n');
+ untouched();
 });
 
 test('check, invalid arguments, damaged payload, downgrade and redirected paths never touch installed files',t=>{

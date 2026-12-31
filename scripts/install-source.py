@@ -80,7 +80,9 @@ def install(source, version, all_clients):
         dest = root/rel
         if dest.resolve() != dest:
             raise SystemExit('Путь исходников содержит символическую ссылку: '+str(rel))
-    subprocess.run(['python3',str(source/'scripts/check-windows-space.py')],check=True)
+    check = subprocess.run(['python3',str(source/'scripts/check-windows-space.py')])
+    if check.returncode:
+        raise SystemExit('Обновление остановлено до резервного копирования и замены исходников.')
     subprocess.run(['docker','compose','--profile','build','config','--quiet'],check=True)
     # The existing compose project owns the database and signing identity.
     subprocess.run(['sh',str(source/'scripts/backup.sh')],check=True)

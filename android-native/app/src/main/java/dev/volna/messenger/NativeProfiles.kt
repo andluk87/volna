@@ -25,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -71,18 +72,32 @@ internal fun NativeProfileDialog(userId: Long, currentUser: VolnaUser?, token: S
         if (error.isNotBlank()) NativeConnectionNotice(error) { retry++ }
         if (loaded == null) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { if (error.isBlank()) CircularProgressIndicator() }
         else {
-            Column(Modifier.fillMaxWidth().background(Panel).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Avatar(loaded.name, loaded.id, loaded.avatarUrl, token, size = 88.dp)
-                NativeText(contactNames[userId] ?: loaded.name, color = TextMain, fontSize = 20.sp, lineHeight = 24.sp, letterSpacing = 0.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 10.dp))
-                NativeText("@${loaded.username}", Modifier.clickable { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(nativeProfileUrl(loaded.username)))) }, color = Accent, fontSize = 14.sp, lineHeight = 18.sp)
-                if(own && loaded.phone.isNotBlank() && loaded.username.startsWith(loaded.phone.filter { it.isDigit() })) NativeText("Ник содержит ваш номер. Измените username в профиле.",Modifier.clickable { editing=true },color=Muted,fontSize=12.sp)
-                NativeText(nativePresenceLabel(own || loaded.online,loaded.lastSeen), color = if (own || loaded.online) Accent else Muted, fontSize = 12.sp, lineHeight = 16.sp)
+            val foreground = NativeBarContent
+            val compact = LocalConfiguration.current.screenHeightDp < 500
+            Column(Modifier.fillMaxWidth().background(NativeBarColor)
+                .padding(start = 12.dp, end = 12.dp, top = if (compact) 2.dp else 10.dp, bottom = 10.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Avatar(loaded.name, loaded.id, loaded.avatarUrl, token, size = if (compact) 46.dp else 76.dp)
+                    Column(Modifier.weight(1f).padding(start = 16.dp, end = 4.dp)) {
+                        NativeText(contactNames[userId] ?: loaded.name, color = foreground, fontSize = 21.sp,
+                            lineHeight = 25.sp, letterSpacing = 0.sp, fontWeight = FontWeight.Medium,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        NativeText(nativePresenceLabel(own || loaded.online,loaded.lastSeen),
+                            color = foreground.copy(alpha = .87f), fontSize = 14.sp, lineHeight = 19.sp, maxLines = 1)
+                        if (!compact) NativeText("@${loaded.username}", Modifier.clickable {
+                            context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(nativeProfileUrl(loaded.username))))
+                        }, color = foreground, fontSize = 14.sp, lineHeight = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                if (own && loaded.phone.isNotBlank() && loaded.username.startsWith(loaded.phone.filter { it.isDigit() }))
+                    NativeText("Ник содержит ваш номер. Измените username в профиле.",
+                        Modifier.clickable { editing = true }.padding(top = 6.dp), color = foreground, fontSize = 12.sp)
                 if (own) Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     ProfileAction(Icons.Outlined.PhotoCamera, if (photoBusy) "Загрузка…" else "Выбрать фото", Modifier.weight(1f)) { if (!photoBusy) choosePhoto.launch(arrayOf("image/jpeg", "image/png", "image/webp")) }
                     ProfileAction(Icons.Outlined.Edit, "Изменить", Modifier.weight(1f)) { editing = true }
                     if (onSettings != null) ProfileAction(Icons.Outlined.Settings, "Настройки", Modifier.weight(1f), onSettings)
                 }
-                else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                else Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     ProfileAction(Icons.Outlined.ChatBubbleOutline, "Написать", Modifier.weight(1f)) { if (chat != null) onOpenChat(chat, false) else onStartChat(loaded, false) }
                     ProfileAction(Icons.Outlined.Call, "Позвонить", Modifier.weight(1f)) { if (chat != null) onCall(chat) else onStartChat(loaded, true) }
                     if (chat != null) ProfileAction(Icons.Outlined.Videocam, "Видео", Modifier.weight(1f)) { onVideo(chat) }
@@ -93,11 +108,20 @@ internal fun NativeProfileDialog(userId: Long, currentUser: VolnaUser?, token: S
             if (!own) NativeCallPrivacy(token, api, userId)
             if (!own) NativePriorityCallSetting(currentUser?.id ?: 0, userId)
             if (!own) NativePrivateContactName(currentUser?.id ?: 0, userId, token, api) { retry++ }
-            Row(Modifier.fillMaxWidth().background(Panel).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(onClick = { tab = "posts" }) { NativeText("Публикации", color = if (tab == "posts") Accent else Muted, fontSize = 12.sp) }
-                if (own) TextButton(onClick = { tab = "archive" }) { NativeText("Архив публикаций", color = if (tab == "archive") Accent else Muted, fontSize = 12.sp) }
-                TextButton(onClick = { tab = "info" }) { NativeText("Информация", color = if (tab == "info") Accent else Muted, fontSize = 12.sp) }
-                if (chat != null) TextButton(onClick = { tab = "media" }) { NativeText("Общие медиа", color = if (tab == "media") Accent else Muted) }
+            Row(Modifier.fillMaxWidth().background(Panel).horizontalScroll(rememberScrollState())) {
+                @Composable fun Tab(key: String, title: String) {
+                    val selected = tab == key
+                    Column(Modifier.width(IntrinsicSize.Max).clickable { tab = key }.padding(horizontal = 10.dp)) {
+                        NativeText(title, Modifier.padding(vertical = 13.dp),
+                            color = if (selected) Accent else Muted, fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium, lineHeight = 19.sp, maxLines = 1)
+                        HorizontalDivider(thickness = 3.dp, color = if (selected) Accent else androidx.compose.ui.graphics.Color.Transparent)
+                    }
+                }
+                Tab("posts", "Публикации")
+                if (own) Tab("archive", "Архив публикаций")
+                Tab("info", "Информация")
+                if (chat != null) Tab("media", "Общие медиа")
             }
             if (tab == "posts" || tab == "archive") NativeProfilePosts(userId, own, tab == "archive", token, api, Modifier.weight(1f))
             else if (tab == "media" && chat != null) NativeProfileMedia(chat, token, api, onOpenAttachment, Modifier.weight(1f))
@@ -118,7 +142,14 @@ internal fun NativeProfileDialog(userId: Long, currentUser: VolnaUser?, token: S
 
 @Composable
 private fun ProfileAction(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Column(modifier.clip(RoundedCornerShape(10.dp)).background(Hover).clickable(onClick = onClick).padding(vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) { Icon(icon, label, tint = Accent, modifier = Modifier.size(22.dp)); NativeText(label, color = Muted, fontSize = 10.sp, lineHeight = 14.sp, letterSpacing = 0.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp)) }
+    val foreground = NativeBarContent
+    Column(modifier.clip(RoundedCornerShape(12.dp)).background(foreground.copy(alpha = .13f))
+        .clickable(onClick = onClick).padding(horizontal = 1.dp, vertical = 7.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(icon, null, tint = foreground, modifier = Modifier.size(23.dp))
+        NativeText(label, color = foreground, fontSize = 11.sp, lineHeight = 15.sp, letterSpacing = 0.sp,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
+    }
 }
 
 @Composable

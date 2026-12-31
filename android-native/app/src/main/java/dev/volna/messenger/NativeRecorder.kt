@@ -20,8 +20,8 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Mic
-import androidx.compose.material.icons.outlined.Send
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -106,8 +106,8 @@ internal class NativeRecorder(private val context: Context, private val scope: C
 @Composable
 internal fun NativeRecordButton(recorder: NativeRecorder, enabled: Boolean, requestPermission: () -> Unit) {
     val haptic = LocalHapticFeedback.current
-    val accent = Accent
-    val iconColor = Color.White
+    val accent = if (enabled) NativeActionColor else Muted
+    val iconColor = if (recorder.recording) Color.White else if (enabled) NativeActionContent else nativeReadableText(listOf(accent))
     val enabledNow by rememberUpdatedState(enabled)
     val askPermission by rememberUpdatedState(requestPermission)
     val pulse = if (recorder.recording && LocalMotionEnabled.current) {
@@ -156,7 +156,7 @@ internal fun NativeRecordButton(recorder: NativeRecorder, enabled: Boolean, requ
                 drawCircle(Color(0xFFE35D6A).copy(alpha = (1f - phase) * .55f), radius = (19.dp.toPx() + phase * 4.dp.toPx()), style = Stroke(1.5.dp.toPx()))
             }
         }
-        Box(Modifier.size(38.dp).clip(CircleShape).background(if (recorder.recording) Color(0xFFE35D6A) else accent), contentAlignment = Alignment.Center) { Icon(if (recorder.recording && recorder.locked) Icons.Outlined.Send else Icons.Outlined.Mic, null, tint = iconColor, modifier = Modifier.graphicsLayer { val scale = 1f + kotlin.math.sin((pulse?.value ?: 0f) * kotlin.math.PI).toFloat() * .18f; scaleX = scale; scaleY = scale }) } }
+        Box(Modifier.size(if (recorder.recording) 38.dp else 48.dp).clip(CircleShape).background(if (recorder.recording) Color(0xFFE35D6A) else accent), contentAlignment = Alignment.Center) { Icon(if (recorder.recording && recorder.locked) Icons.Filled.Send else Icons.Filled.Mic, null, tint = iconColor, modifier = Modifier.graphicsLayer { val scale = 1f + kotlin.math.sin((pulse?.value ?: 0f) * kotlin.math.PI).toFloat() * .18f; scaleX = scale; scaleY = scale }) } }
 }
 
 @Composable

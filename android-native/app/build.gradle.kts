@@ -11,8 +11,8 @@ val apiUrl = (project.findProperty("volnaApiUrl") as String?)
     ?: ""
 require(apiUrl.startsWith("https://")) { "Set ANDROID_API_URL to your Volna HTTPS base URL" }
 val safeApiUrl = apiUrl.trimEnd('/')
-val volnaVersionCode = 12_122
-val volnaVersionName = "0.12.122"
+val volnaVersionCode = 12_123
+val volnaVersionName = "0.12.123"
 val volnaWebRtcVersion = "150.7871.01"
 
 android {

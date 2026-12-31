@@ -59,6 +59,11 @@ class NativeHomeReferenceUiTest {
  @Test fun searchIsOpenedFromTheHeaderAndBackRestoresFolders(){
   compose.onAllNodes(hasSetTextAction()).assertCountEquals(0)
   compose.onNodeWithContentDescription("Поиск чатов").performClick();compose.waitForIdle()
+  compose.onNode(hasSetTextAction()).performTextInput("Ч")
+  compose.onNodeWithText("Чат 2", useUnmergedTree=true).assertIsDisplayed()
+  compose.onNodeWithText("Избранное", useUnmergedTree=true).assertDoesNotExist()
+  compose.onNodeWithContentDescription("Очистить поиск").performClick()
+  compose.onNodeWithText("Избранное", useUnmergedTree=true).assertIsDisplayed()
   compose.onNode(hasSetTextAction()).performTextInput("Чат")
   compose.runOnUiThread{activity.get().onBackPressedDispatcher.onBackPressed()};compose.waitForIdle()
   compose.onAllNodes(hasSetTextAction()).assertCountEquals(0)

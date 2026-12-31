@@ -1,7 +1,6 @@
 package dev.volna.messenger
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
@@ -15,6 +14,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
@@ -150,45 +154,60 @@ internal fun StoryAuthors(
     onOpen: (Long) -> Unit, onAdd: () -> Unit
 ) {
     val groups = remember(rows) { rows.groupBy { it.userId } }
-    val seen = Muted.copy(alpha = .45f)
-    val color = Accent
+    val foreground = NativeBarContent
+    val bar = NativeBarColor
+    val seen = foreground.copy(alpha = .46f)
+    val color = if (foreground == Color.White) Color(0xFF53B7F7) else Accent
     LazyRow(
-        Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+        Modifier.fillMaxWidth().background(bar),
+        contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 9.dp)
     ) {
         if (groups[user.id] == null) item(key = "add") {
             Column(
                 Modifier.width(78.dp).clip(RoundedCornerShape(14.dp)).clickable(onClick = onAdd),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Box(Modifier.size(58.dp), contentAlignment = Alignment.Center) {
-                    Avatar(user.name, user.id, user.avatarUrl, token, size = 50.dp)
-                    Icon(Icons.Outlined.Add, "Добавить историю", tint = AccentText,
-                        modifier = Modifier.align(Alignment.BottomEnd).size(21.dp)
-                            .background(color, CircleShape).padding(2.dp))
+                Box(Modifier.size(62.dp), contentAlignment = Alignment.Center) {
+                    Avatar(user.name, user.id, user.avatarUrl, token, size = 54.dp)
+                    Icon(Icons.Outlined.Add, "Добавить историю", tint = Color.White,
+                        modifier = Modifier.align(Alignment.BottomEnd).size(23.dp)
+                            .background(bar, CircleShape).padding(2.dp)
+                            .background(color, CircleShape).padding(1.dp))
                 }
-                NativeText("Моя история", fontSize = 11.sp, color = TextMain,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                NativeText("Моя история", Modifier.padding(top = 3.dp), fontSize = 11.sp, lineHeight = 14.sp,
+                    color = foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         items(groups.values.toList(), key = { it.first().userId }) { group ->
             val author = group.first()
             val unread = group.count { !it.seen }
             val label = if (author.userId == user.id) "Моя история" else author.name
-            val ring = if (unread == 0) listOf(seen, seen) else listOf(color, Color(0xFFA56AF4))
             Column(
                 Modifier.width(78.dp).clip(RoundedCornerShape(14.dp))
                     .clickable { onOpen(author.userId) }
                     .semantics { contentDescription = "Истории, $label, новых $unread" },
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Box(Modifier.size(58.dp).border(2.dp, Brush.linearGradient(ring), CircleShape),
-                    contentAlignment = Alignment.Center) {
-                    Avatar(author.name, author.userId, author.avatar, token, size = 50.dp)
+                Box(Modifier.size(62.dp).drawWithCache {
+                    val stroke = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round)
+                    val half = stroke.width / 2f
+                    val area = Size(size.width - stroke.width, size.height - stroke.width)
+                    val step = 360f / group.size
+                    val gap = if (group.size == 1) 0f else minOf(8f, step / 3)
+                    val active = Brush.linearGradient(listOf(Color(0xFF74ED9D), Color(0xFF44D4EC), color))
+                    val read = Brush.linearGradient(listOf(seen, seen))
+                    onDrawBehind {
+                        group.forEachIndexed { index, story ->
+                            drawArc(if (story.seen) read else active, -90f + index * step + gap / 2,
+                                step - gap, false, Offset(half, half), area, style = stroke)
+                        }
+                    }
+                }, contentAlignment = Alignment.Center) {
+                    Avatar(author.name, author.userId, author.avatar, token, size = 54.dp)
                 }
-                NativeText(label, Modifier.padding(horizontal = 4.dp), fontSize = 11.sp,
-                    color = if (unread > 0) TextMain else Muted, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis)
+                NativeText(label, Modifier.padding(start = 3.dp, end = 3.dp, top = 3.dp),
+                    fontSize = 11.sp, lineHeight = 14.sp, color = if (unread > 0) foreground else foreground.copy(alpha = .84f),
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }

@@ -59,7 +59,7 @@ internal fun NativeRichComposer(
             TransformedText(result, OffsetMapping.Identity)
         }
     }
-    val style = nativeEmojiTextStyle(LocalTextStyle.current.copy(color = TextMain, fontSize = 16.sp, lineHeight = 22.sp))
+    val style = nativeEmojiTextStyle(LocalTextStyle.current.copy(color = TextMain, fontSize = 17.sp, lineHeight = 22.sp, letterSpacing = 0.sp))
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedBorderColor = Color.Transparent, unfocusedBorderColor = Color.Transparent,
         focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
@@ -93,14 +93,14 @@ internal fun NativeRichComposer(
             OutlinedTextFieldDefaults.DecorationBox(
                 value = value.text, enabled = enabled, singleLine = false,
                 visualTransformation = transformation, interactionSource = interaction,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp), colors = fieldColors,
+                contentPadding = PaddingValues(horizontal = 3.dp, vertical = 11.dp), colors = fieldColors,
                 container = {
                     OutlinedTextFieldDefaults.ContainerBox(
                         enabled = enabled, isError = false, interactionSource = interaction,
                         colors = fieldColors, shape = RoundedCornerShape(24.dp)
                     )
                 },
-                placeholder = { NativeText("Сообщение", color = Muted, fontSize = 15.sp) },
+                placeholder = { NativeText("Сообщение", color = Muted, fontSize = 17.sp, letterSpacing = 0.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
                 innerTextField = {
                     Box(Modifier.heightIn(max = textHeight).verticalScroll(scroll).clipToBounds()) {
                         inner()

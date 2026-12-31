@@ -52,7 +52,7 @@ data class NativeWallpaper(val type: String = "solid", val colors: List<Long> = 
             themeColors(o.optJSONArray("colors"), listOf(0xFFEAF2F8)),
             o.optString("image").takeIf { it.matches(Regex("[a-f0-9-]{36}\\.(jpg|png)")) }.orEmpty(),
             o.optInt("blur").coerceIn(0, 30), finite(o.optDouble("dim"), 0f, 0f, 1f), finite(o.optDouble("brightness", 1.0), 1f, .5f, 1.5f),
-            o.optBoolean("motion"), o.optString("pattern", "none").takeIf { it in listOf("none", "dots", "waves", "grid", "orbits") } ?: "none",
+            o.optBoolean("motion"), o.optString("pattern", "none").takeIf { it in listOf("none", "dots", "waves", "grid", "orbits", "sketches") } ?: "none",
             o.optLong("patternColor").takeIf { it == 0L || it in 0xFF000000L..0xFFFFFFFFL } ?: 0L,
             finite(o.optDouble("patternOpacity", .12), .12f, 0f, 1f), o.optBoolean("animated"))
     }
@@ -85,8 +85,18 @@ data class NativeTheme(val id: String = UUID.randomUUID().toString(), val name: 
                 NativeThemeVariant.parse(o.getJSONObject("light"), defaults.light), NativeThemeVariant.parse(o.getJSONObject("dark"), defaults.dark),
                 o.optInt("radius", 18).coerceIn(6, 24), o.optBoolean("animatedMessages"))
         }
+        fun classic(): NativeTheme {
+            val base = NativeTheme(id = "classic", name = "Светлая", radius = 16)
+            return base.copy(
+                light = base.light.copy(accent = 0xFF2789CA, outgoing = listOf(0xFFE1FFC7),
+                    wallpaper = classicWallpaper(false)),
+                dark = base.dark.copy(surface = 0xFF212D3B, secondarySurface = 0xFF273748,
+                    incoming = 0xFF202F40, wallpaper = classicWallpaper(true))
+            )
+        }
+
         fun presets(): List<NativeTheme> {
-            val base = NativeTheme(id = "classic", name = "Светлая")
+            val base = classic()
             return listOf(base, base.copy(id = "day", name = "Дневная", light = base.light.copy(accent = 0xFF19A18C, outgoing = listOf(0xFFC8ECDD), wallpaper = NativeWallpaper(colors = listOf(0xFFECF5EA)))),
                 base.copy(id = "dark", name = "Тёмная"), base.copy(id = "night", name = "Ночная", dark = base.dark.copy(surface = 0xFF111315, secondarySurface = 0xFF24262A, incoming = 0xFF1C1D20, outgoing = listOf(0xFF45426B), accent = 0xFFB4A2EF, wallpaper = NativeWallpaper(colors = listOf(0xFF08090B)))),
                 base.copy(id = "ocean", name = "Океан", light = base.light.copy(outgoing = listOf(0xFFB7E7EA, 0xFFD3D7F6), wallpaper = NativeWallpaper("gradient", listOf(0xFFE2F1F4, 0xFFE9E3F8), pattern = "waves")), dark = base.dark.copy(outgoing = listOf(0xFF255768, 0xFF41436B), wallpaper = NativeWallpaper("gradient", listOf(0xFF0D2432, 0xFF23253C), pattern = "waves"))))
@@ -186,7 +196,11 @@ internal fun NativeWallpaperView(wallpaper: NativeWallpaper, modifier: Modifier 
     val active = LocalMotionEnabled.current && !appearance.powerSaving && appearance.quality != "economy" && nativeScreenActive()
     val colors = wallpaper.colors.map { Color(it.toInt()) }
     val progress = if (wallpaper.animated && active) { val transition = rememberInfiniteTransition(label = "wallpaper"); val p by transition.animateFloat(0f, 1f, infiniteRepeatable(tween(24000, easing = LinearEasing), RepeatMode.Reverse), label = "wallpaper-progress"); p } else 0f
-    Box(modifier.clip(RoundedCornerShape(0.dp)).background(if (colors.size > 1) Brush.linearGradient(colors, start = Offset(progress * 500, 0f), end = Offset(800f, 1200f + progress * 400)) else Brush.linearGradient(listOf(colors.first(), colors.first())))) {
+    val brush = when {
+        colors.size == 1 || !wallpaper.animated || !active -> Brush.linearGradient(if (colors.size > 1) colors else colors + colors)
+        else -> Brush.linearGradient(colors, start = Offset(progress * 500, 0f), end = Offset(800f, 1200f + progress * 400))
+    }
+    Box(modifier.clip(RoundedCornerShape(0.dp)).background(brush)) {
         if (wallpaper.type == "image" && wallpaper.image.isNotBlank()) {
             val file = File(context.filesDir, "theme-wallpapers/${wallpaper.image}")
             AsyncImage(file, null, Modifier.matchParentSize().graphicsLayer {
@@ -198,7 +212,8 @@ internal fun NativeWallpaperView(wallpaper: NativeWallpaper, modifier: Modifier 
         }
         if (wallpaper.pattern != "none" && wallpaper.patternOpacity > 0) {
             val color = (if (wallpaper.patternColor == 0L) nativeReadableText(colors) else Color(wallpaper.patternColor.toInt())).copy(alpha = wallpaper.patternOpacity * .45f)
-            Canvas(Modifier.matchParentSize()) {
+            if (wallpaper.pattern == "sketches") NativeSketchPattern(color, Modifier.matchParentSize())
+            else Canvas(Modifier.matchParentSize()) {
                 val step = 44.dp.toPx(); val xCount = (size.width / step).toInt() + 1; val yCount = (size.height / step).toInt() + 1
                 for (x in 0..xCount) for (y in 0..yCount) { val point = Offset(x * step + if (y % 2 == 0) 0f else step / 2, y * step)
                     when (wallpaper.pattern) {

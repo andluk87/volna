@@ -36,6 +36,10 @@ if [ "$calls" -eq 0 ]; then
   echo 'TURN is not configured. To enable calls across networks: sh scripts/enable-calls.sh'
 fi
 python3 scripts/clean-windows-downloads.py
+# The server build has no hard client-sized disk requirement.
+if ! python3 scripts/check-windows-space.py; then
+  echo 'Проверка места не пройдена. Для сервера порог рекомендательный, продолжаю сборку.' >&2
+fi
 compose build server web transcription
 sh scripts/backup.sh
 set -- server web transcription

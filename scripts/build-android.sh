@@ -28,6 +28,7 @@ compose() {
     docker compose --profile build "$@"
   fi
 }
+python3 scripts/check-windows-space.py
 if [ "$enable_calls" -eq 1 ]; then python3 scripts/configure-calls.py; fi
 mkdir -p artifacts client/public/download
 compose config --quiet

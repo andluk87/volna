@@ -42,6 +42,23 @@ class NativeHomeControlsTest {
         compose.onNodeWithText("Звонки").assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals("calls", selected) }
     }
+    @Test fun chatRowMasksSpoilersAndShowsDeliveryAndPresence() {
+        val chat = VolnaChat(2, "Ольга", "olga", "Текст ||секрет||", "", 0, false, 2,
+            lastId = 8, lastSenderId = 1, peerDelivered = 8, peerOnline = true)
+        var opened = false
+        content {
+            VolnaTheme(NativeAppearance(theme = "light"), updateSystemBars = false) {
+                NativeChatRow(chat, 1, "", "", { opened = true }, null)
+            }
+        }
+        compose.onNodeWithText("Текст •••••", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("секрет", substring = true).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Доставлено", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithContentDescription("В сети", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("Ольга").performClick()
+        compose.runOnIdle { assertTrue(opened) }
+    }
+
     @Test fun incomingTextRequiresAChosenRecipientAndCanBeCancelledWithoutSending() {
         var dismissed = false
         val share = NativeIncomingShare("ui-test", "https://example.org/shared", emptyList())
